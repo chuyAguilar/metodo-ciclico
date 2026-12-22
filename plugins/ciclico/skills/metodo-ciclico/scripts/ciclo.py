@@ -36,7 +36,7 @@ import tempfile
 import time
 from pathlib import Path
 
-VERSION = "0.2.0"  # la misma que plugins/ciclico/.claude-plugin/plugin.json (scripts/validar.py lo comprueba)
+VERSION = "0.3.0"  # la misma que plugins/ciclico/.claude-plugin/plugin.json (scripts/validar.py lo comprueba)
 AQUI = Path(__file__).resolve().parent
 FORMATOS = AQUI.parent / "formatos"
 FASES = ("contrato", "ciclos", "entrega", "cerrado")
@@ -397,10 +397,62 @@ def errores_veredicto(v: dict, n: int) -> list[str]:
 
 # --- subcomandos -----------------------------------------------------------------------------------------------
 
+VAGAS = {"ajuste", "ajustes", "pendiente", "pendientes", "cambio", "cambios", "mejora", "mejoras", "arreglo",
+         "arreglos", "varios", "parte", "nombre", "tarea", "meta", "fix", "wip", "otros", "cosas", "resolver",
+         "backlog", "slice", "fase", "ciclo", "entrada", "de", "del", "la", "el", "los", "las", "y", "en", "a"}
+
+
+def errores_titulo(titulo: str) -> list[str]:
+    """El título dice qué entrega la meta, leído solo: no un código ni una palabra vacía."""
+    t = (titulo or "").strip()
+    if not t:
+        return ["falta el título: qué entrega la meta, en pocas palabras (p. ej. «El Excel con los mismos totales"
+                " que el PDF»)"]
+    e = []
+    if len(t) > 90:
+        e.append(f"el título pasa de 90 caracteres ({len(t)}): dilo más corto")
+    if "PENDIENTE" in t or "{{" in t or "\n" in t:
+        e.append("el título lleva relleno o saltos de línea")
+    sin_codigos = re.sub(r"\b(?:[BbSs]|meta|fase|slice|adr|ADR)[ -]?\d+(?:\.\d+)*\b", " ", t)
+    palabras = [w.lower() for w in re.findall(r"[^\W\d_]{2,}", sin_codigos)]
+    utiles = [w for w in palabras if w not in VAGAS]
+    if len(utiles) < 2:
+        e.append(f"«{t}» no dice qué entrega: un código (B1, S0) o «ajustes» no se entienden solos; "
+                 "di el resultado, p. ej. «El arnés no deja un pase viejo tras un error de argumentos»")
+    return e
+
+
+def nombre_meta(meta: str, estado: dict | None) -> str:
+    """«Meta 002 · título»: como se nombra la meta ante el autor, en commits, bitácora y entrega."""
+    num = meta.split("-", 1)[0]
+    titulo = (estado or {}).get("titulo")
+    if not titulo:
+        titulo = meta.split("-", 1)[-1].replace("-", " ") + " (título provisional)"
+    return f"Meta {num} · {titulo}"
+
+
+def cmd_titular(a) -> None:
+    """Pone o cambia el título de la meta abierta (una abierta con una versión sin títulos, o uno mejor)."""
+    root, d, estado, _ = cargar()
+    titulo = " ".join(a.titulo).strip()
+    e = errores_titulo(titulo)
+    if e:
+        raise Parado("; ".join(e))
+    estado["titulo"] = titulo
+    guardar(d, estado)
+    print(f"Título: {nombre_meta(d.name, estado)}")
+
+
 def cmd_nuevo(a) -> None:
     root = raiz_principal()
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,40}", a.nombre):
         raise Parado("el nombre va en minúsculas, con guiones, de 2 a 41 caracteres (p. ej. exportar-excel)")
+    if re.fullmatch(r"(?:[bs]|meta|fase|slice)-?\d+", a.nombre) or a.nombre in VAGAS:
+        raise Parado(f"el nombre «{a.nombre}» es solo un código: di qué entrega (p. ej. reporte-sin-pase-viejo)")
+    titulo = (a.titulo or "").strip()
+    e = errores_titulo(titulo)
+    if e:
+        raise Parado("; ".join(e))
     d0, _ = abierta(root)
     if d0 is not None:
         raise Parado(f"ya hay un ciclo abierto: ciclos/{d0.name}/ (retómalo o ciérralo)")
@@ -423,18 +475,20 @@ def cmd_nuevo(a) -> None:
     d = root / "ciclos" / meta
     d.mkdir(parents=True)
     texto_meta = " ".join(a.meta).strip()
+    nombre_completo = nombre_meta(meta, {"titulo": titulo})
     for nombre in ("contrato.md", "guardia.json", "bitacora.md", "descartados.md"):
         t = (FORMATOS / nombre).read_text(encoding="utf-8")
+        t = t.replace("{{NOMBRE}}", nombre_completo.replace('"', "'"))
         t = t.replace("{{META}}", meta).replace("{{FECHA}}", hoy()).replace("{{RAMA}}", rama)
         t = t.replace("{{PEDIDO}}", texto_meta.replace("\n", " ").replace('"', "'"))
         (d / nombre).write_text(t, encoding="utf-8")
     (root / ".ocultas" / meta).mkdir(parents=True, exist_ok=True)
-    estado = {"metodo": VERSION, "meta": meta, "pedido": texto_meta, "rama": rama, "rama_origen": origen,
+    estado = {"metodo": VERSION, "meta": meta, "titulo": titulo, "pedido": texto_meta, "rama": rama, "rama_origen": origen,
               "origen_sha": git(root, "rev-parse", "HEAD"), "fase": "contrato", "resultado": None, "base": None,
               "ciclo": 0, "marcador_vigente": None, "puntaje_vigente": None, "hallazgos_vigentes": None,
               "ultimo_integrado": None, "historial": [], "menores": [], "copias_vistas": [], "abierto": hoy()}
     guardar(d, estado)
-    print(json.dumps({"meta": meta, "rama": rama, "carpeta": f"ciclos/{meta}/", "ocultas": f".ocultas/{meta}/",
+    print(json.dumps({"meta": meta, "nombre": nombre_completo, "rama": rama, "carpeta": f"ciclos/{meta}/", "ocultas": f".ocultas/{meta}/",
                       "rama_origen": origen}, ensure_ascii=False))
 
 
@@ -494,13 +548,13 @@ def cmd_congelar(a) -> None:
         raise Parado("la base no da lo esperado; no se congela: " + " | ".join(desvios)
                      + f" (detalle en ciclos/{meta}/candidatos/c0-h0/)")
     git(root, "add", "-A")
-    git(root, "commit", "-q", "-m", f"Congela el contrato del ciclo {meta}")
+    git(root, "commit", "-q", "-m", f"Congela el contrato de {nombre_meta(meta, estado)}")
     estado.update({"base": git(root, "rev-parse", "HEAD"), "fase": "ciclos", "ciclo": 0,
                    "marcador_vigente": {k: c["pasa"] for k, c in criterios.items()},
                    "puntaje_vigente": puntaje(pasa, DESCONOCIDO, DESCONOCIDO)})
     guardar(d, estado)
     git(root, "add", "-A", "--", f"ciclos/{meta}")
-    git(root, "commit", "-q", "-m", f"Abre los ciclos de {meta}")
+    git(root, "commit", "-q", "-m", f"Abre los ciclos de {nombre_meta(meta, estado)}")
     print(f"Congelado: base {estado['base'][:9]} · {pasa}/{len(criterios)} criterios pasan en la base, como se "
           f"esperaba · intensidad {guardia['intensidad']} · hasta {guardia['presupuesto']['ciclos_max']} ciclos")
 
@@ -708,7 +762,7 @@ def cmd_registrar(a) -> None:
         for x in v.get("descartes") or []:
             h.write(f"- Lección de {x.get('candidato')}: {x.get('leccion', '—')}\n")
     git(root, "add", "-A", "--", f"ciclos/{d.name}")
-    git(root, "commit", "-q", "-m", f"Registra el ciclo {n} de {d.name}")
+    git(root, "commit", "-q", "-m", f"Registra el ciclo {n} de {nombre_meta(d.name, estado)}")
     print(f"Registrado: ciclo {n} · {'mejoró' if mejoro else 'no mejoró'} · abiertos: {len(abiertas)} · "
           f"recomendación {v['recomendacion']}")
 
@@ -788,8 +842,8 @@ def cmd_terminar(a) -> None:
     guardar(d, estado)
     rutas = [f"ciclos/{d.name}"] + (["docs/BACKLOG.md"] if (root / "docs" / "BACKLOG.md").exists() else [])
     git(root, "add", "-A", "--", *rutas)
-    git(root, "commit", "-q", "-m", f"Cierra el ciclo {d.name}: {estado['resultado']}")
-    print(f"Cerrado: {d.name} · {estado['resultado']} · rama {estado['rama']} sin tocar {estado['rama_origen']}.\n"
+    git(root, "commit", "-q", "-m", f"Cierra {nombre_meta(d.name, estado)}: {estado['resultado']}")
+    print(f"Cerrado: {nombre_meta(d.name, estado)} · {estado['resultado']} · rama {estado['rama']} sin tocar {estado['rama_origen']}.\n"
           f"Para verlo: ciclo.py ver · Para integrarlo (lo decide el autor): ciclo.py fusionar, "
           f"o {comando_fusion(estado)}")
 
@@ -832,7 +886,7 @@ def cmd_ver(a) -> None:
     base = {k: v.get("pasa") for k, v in (leer_json(mb).get("criterios") or {}).items()} if mb.exists() else None
     comando = comando_fusion(estado) if estado.get("fase") == "cerrado" and not integrada(root, estado) else ""
     destino = Path(tempfile.gettempdir()) / "metodo-ciclico" / f"{root.name}-{d.name}.html"
-    pagina.escribir(destino, d.name, estado, texto, root, comando, base)
+    pagina.escribir(destino, d.name, estado, texto, root, comando, base, nombre_meta(d.name, estado))
     print(f"Página: {destino}")
     if not a.no_abrir and not os.environ.get("CICLICO_NO_ABRIR"):
         print("Abierta en el navegador." if webbrowser.open(destino.as_uri()) else
@@ -855,12 +909,12 @@ def cmd_fusionar(a) -> None:
         raise Parado(f"{rama} ya está integrada en {origen}")
     git(root, "switch", "-q", origen)
     r = subprocess.run(["git", "-C", str(root), "merge", "--no-ff", "-q", rama, "-m",
-                        f"Integra {d.name}: {estado.get('resultado')}"], capture_output=True, text=True)
+                        f"Integra {nombre_meta(d.name, estado)} ({estado.get('resultado')})"], capture_output=True, text=True)
     if r.returncode:
         subprocess.run(["git", "-C", str(root), "merge", "--abort"], capture_output=True)
         git(root, "switch", "-q", rama)
         raise Parado(f"el merge choca con {origen} y quedó deshecho; resuélvelo a mano: {comando_fusion(estado)}")
-    print(f"Integrado: {rama} → {origen} ({git(root, 'rev-parse', '--short', 'HEAD').strip()}).")
+    print(f"Integrado: {nombre_meta(d.name, estado)} · {rama} → {origen} ({git(root, 'rev-parse', '--short', 'HEAD').strip()}).")
 
 
 def cmd_estado(a) -> None:
@@ -868,10 +922,12 @@ def cmd_estado(a) -> None:
     d, estado = abierta(root)
     if d is None:
         ultimos = list(metas(root))
-        print(json.dumps({"abierto": None, "cerrados": [x.name for x, _ in ultimos]}, ensure_ascii=False))
+        print(json.dumps({"abierto": None, "cerrados": [nombre_meta(x.name, e) for x, e in ultimos]},
+                         ensure_ascii=False))
         return
-    corto = {k: estado.get(k) for k in ("meta", "fase", "resultado", "rama", "rama_origen", "ciclo",
-                                        "puntaje_vigente", "hallazgos_vigentes", "ultimo_integrado")}
+    corto = {"nombre": nombre_meta(d.name, estado), "sin_titulo": not estado.get("titulo")}
+    corto.update({k: estado.get(k) for k in ("meta", "fase", "resultado", "rama", "rama_origen", "ciclo",
+                                        "puntaje_vigente", "hallazgos_vigentes", "ultimo_integrado")})
     g = d / "guardia.json"
     if g.exists():
         gd = leer_json(g)
@@ -886,7 +942,10 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("nuevo")
     s.add_argument("nombre")
+    s.add_argument("--titulo", required=True, help="qué entrega la meta, en pocas palabras")
     s.add_argument("meta", nargs="+")
+    s = sub.add_parser("titular")
+    s.add_argument("titulo", nargs="+")
     sub.add_parser("congelar")
     s = sub.add_parser("enlazar")
     s.add_argument("copia")
@@ -915,6 +974,12 @@ def main(argv=None) -> int:
     s.add_argument("--no-abrir", action="store_true")
     s = sub.add_parser("fusionar")
     s.add_argument("meta", nargs="?")
+    if argv is None:
+        argv = sys.argv[1:]
+    if argv[:1] == ["nuevo"] and "--titulo" not in argv:
+        print("Parado: falta --titulo: qué entrega la meta, en pocas palabras (p. ej. --titulo \"El Excel con los "
+              "mismos totales que el PDF\")")
+        return 3
     a = ap.parse_args(argv)
     try:
         globals()["cmd_" + a.cmd](a)

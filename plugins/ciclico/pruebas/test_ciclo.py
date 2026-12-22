@@ -79,7 +79,7 @@ class Repo(unittest.TestCase):
         return next((self.root / "ciclos").glob("001-*"))
 
     def contrato(self, ocultas=True, al_congelar_a="falla"):
-        self.ok("nuevo", "sumar", "que", "total", "sume")
+        self.ok("nuevo", "sumar", "--titulo", "La suma total de una lista de números", "que", "total", "sume")
         d = self.d
         texto = (d / "contrato.md").read_text()
         import re
@@ -126,27 +126,59 @@ class Repo(unittest.TestCase):
 
 class TestNuevo(Repo):
     def test_abre_rama_y_carpeta(self):
-        out = json.loads(self.ok("nuevo", "sumar", "una", "meta"))
+        out = json.loads(self.ok("nuevo", "sumar", "--titulo", "La suma total de una lista de números", "una", "meta"))
         self.assertEqual(out["rama"], "ciclico/001-sumar")
         self.assertEqual(sh(self.root, "branch", "--show-current"), "ciclico/001-sumar")
         for f in ("contrato.md", "guardia.json", "estado.json", "bitacora.md", "descartados.md"):
             self.assertTrue((self.d / f).exists(), f)
         self.assertIn("una meta", (self.d / "contrato.md").read_text())
 
+    def test_sin_titulo_descriptivo_no_abre(self):
+        self.assertIn("falta --titulo", self.parado("nuevo", "sumar", "meta"))
+        for malo in ("B1", "S0", "Meta 2", "Resolver B1", "Ajustes y pendientes", "Fase 3 parte 2", "Fix"):
+            self.assertIn("no dice qué entrega", self.parado("nuevo", "sumar", "--titulo", malo, "meta"), malo)
+        self.assertIn("solo un código", self.parado("nuevo", "b1", "--titulo", "El total que suma bien", "m"))
+        self.assertIn("90 caracteres", self.parado("nuevo", "sumar", "--titulo", "x " * 50 + "suma total", "m"))
+        self.assertFalse((self.root / "ciclos").exists())
+        for bueno in ("Exportar a Excel", "El Excel con los mismos totales que el PDF",
+                      "S1 · Ingesta, filtro y bot de Telegram simulado",
+                      "El arnés no deja un pase viejo tras un error de argumentos"):
+            self.assertEqual(ciclo.errores_titulo(bueno), [], bueno)
+
+    def test_el_titulo_se_lee_en_todo(self):
+        out = json.loads(self.ok("nuevo", "sumar", "--titulo", "La suma total de una lista de números", "m"))
+        self.assertEqual(out["nombre"], "Meta 001 · La suma total de una lista de números")
+        for f in ("contrato.md", "bitacora.md", "descartados.md"):
+            self.assertIn("Meta 001 · La suma total", (self.d / f).read_text().splitlines()[0])
+        self.assertEqual(json.loads((self.d / "estado.json").read_text())["titulo"],
+                         "La suma total de una lista de números")
+        self.assertIn("Meta 001 · La suma", json.loads(self.ok("estado"))["nombre"])
+
+    def test_meta_vieja_sin_titulo_se_titula(self):
+        self.ok("nuevo", "sumar", "--titulo", "La suma total de una lista de números", "m")
+        e = json.loads((self.d / "estado.json").read_text())
+        del e["titulo"]
+        (self.d / "estado.json").write_text(json.dumps(e))
+        st = json.loads(self.ok("estado"))
+        self.assertTrue(st["sin_titulo"])
+        self.assertIn("(título provisional)", st["nombre"])
+        self.assertIn("no dice qué entrega", self.parado("titular", "B1"))
+        self.assertIn("Meta 001 · El total que suma bien", self.ok("titular", "El", "total", "que", "suma", "bien"))
+
     def test_arbol_sucio_para(self):
         (self.root / "calc.py").write_text("cambio sin commit\n")
-        self.assertIn("cambios sin commit", self.parado("nuevo", "x1", "meta"))
+        self.assertIn("cambios sin commit", self.parado("nuevo", "x1", "--titulo", "La suma total de una lista de números", "meta"))
 
     def test_un_solo_ciclo_abierto(self):
-        self.ok("nuevo", "uno", "meta")
+        self.ok("nuevo", "uno", "--titulo", "La suma total de una lista de números", "meta")
         sh(self.root, "add", "-A")
         sh(self.root, "commit", "-qm", "x")
-        self.assertIn("ya hay un ciclo abierto", self.parado("nuevo", "dos", "meta"))
+        self.assertIn("ya hay un ciclo abierto", self.parado("nuevo", "dos", "--titulo", "La suma total de una lista de números", "meta"))
 
 
 class TestCongelar(Repo):
     def test_contrato_con_relleno_no_congela(self):
-        self.ok("nuevo", "sumar", "meta")
+        self.ok("nuevo", "sumar", "--titulo", "La suma total de una lista de números", "meta")
         self.assertIn("PENDIENTE", self.parado("congelar"))
 
     def test_congela_y_mide_la_base(self):
@@ -201,6 +233,9 @@ class TestCiclo(Repo):
         self.assertEqual(sh(self.root, "status", "--porcelain"), "")
         self.assertEqual(sh(self.root, "rev-parse", "main"), self.main0)  # main no se movió
         self.assertNotIn("ciclos", sh(self.root, "ls-tree", "--name-only", "main"))
+        log = sh(self.root, "log", "--format=%s", "main..HEAD")
+        self.assertIn("Cierra Meta 001 · La suma total de una lista de números: suficiente", log)
+        self.assertIn("Congela el contrato de Meta 001 · La suma total", log)
 
     def test_trampa_reescribir_la_prueba_no_cuela(self):
         trampa = self.copia("agent-t", None, {"pruebas/aceptacion/test_a.py": "import unittest\n"})
@@ -257,7 +292,7 @@ class TestCiclo(Repo):
         self.ok("cerrar", "agotado")
         (self.d / "entrega.md").write_text("\n".join(ciclo.SECCIONES_ENTREGA) + "\n")
         self.ok("terminar")
-        out = json.loads(self.ok("nuevo", "segunda", "meta"))
+        out = json.loads(self.ok("nuevo", "segunda", "--titulo", "El promedio de una lista de números", "meta"))
         self.assertEqual(out["rama_origen"], "main")
         self.assertEqual(out["meta"], "002-segunda")
 
@@ -281,6 +316,7 @@ class TestCiclo(Repo):
         self.assertFalse(str(ruta).startswith(str(self.root)))  # fuera del repo: el árbol sigue limpio
         self.assertEqual(sh(self.root, "status", "--porcelain"), "")
         self.assertIn("Suficiente", h)
+        self.assertIn("<h1>La suma total de una lista de números</h1>", h)
         self.assertIn("antes: fallaba", h)  # el marcador compara con la base
         self.assertIn("&lt;b&gt;suma&lt;/b&gt;", h)  # el texto de la entrega se escapa
         self.assertIn('class="ruta" href="file://', h)  # las rutas que existen son enlaces
@@ -292,6 +328,7 @@ class TestCiclo(Repo):
         self.assertIn("cerrado", self.parado("fusionar"))
         self.cerrada()
         self.assertIn("Integrado", self.ok("fusionar"))
+        self.assertIn("Integra Meta 001 · La suma total de una lista de números", sh(self.root, "log", "-1", "--format=%s"))
         self.assertEqual(sh(self.root, "branch", "--show-current"), "main")
         self.assertEqual((self.root / "calc.py").read_text(), CALC_BUENA)
         self.assertIn("ya está integrada", self.parado("fusionar"))

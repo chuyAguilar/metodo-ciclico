@@ -257,14 +257,18 @@ def _por_que(estado: dict) -> str:
     return "".join(partes)
 
 
-def pagina(meta: str, estado: dict, entrega: str, root: Path | None, comando: str, base: dict | None = None) -> str:
+def pagina(meta: str, estado: dict, entrega: str, root: Path | None, comando: str, base: dict | None = None,
+           nombre: str | None = None) -> str:
     resultado = estado.get("resultado") or estado.get("fase") or "abierto"
     titulo = RESULTADOS.get(resultado, resultado.capitalize())
     cuerpo = entrega
     m = re.match(r"^#\s+.*\n", cuerpo)  # el título de la entrega ya lo dice la cabecera
     if m:
         cuerpo = cuerpo[m.end():]
-    datos = " · ".join(x for x in (f"rama {estado.get('rama') or '?'}", f"origen {estado.get('rama_origen') or '?'}",
+    num, _, titulo_meta = (nombre or meta).partition(" · ")
+    if not titulo_meta:
+        num, titulo_meta = "", nombre or meta
+    datos = " · ".join(x for x in (num, f"rama {estado.get('rama') or '?'}", f"origen {estado.get('rama_origen') or '?'}",
                                    estado.get("cerrado") or estado.get("abierto") or "") if x)
     accion = ""
     if comando:
@@ -275,10 +279,10 @@ def pagina(meta: str, estado: dict, entrega: str, root: Path | None, comando: st
                   '<p class="aviso" id="aviso" role="status" aria-live="polite"></p></section>')
     return f"""<!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{html.escape(meta)} · {html.escape(titulo)}</title><style>{CSS}</style></head>
+<title>{html.escape(titulo_meta)} · {html.escape(titulo)}</title><style>{CSS}</style></head>
 <body><main>
 <header class="cabeza"><p class="eyebrow">metodo-ciclico · {html.escape(datos)}</p>
-<h1>{html.escape(meta)}</h1>
+<h1>{html.escape(titulo_meta)}</h1>
 <p class="sello r-{html.escape(resultado)}">{html.escape(titulo)}<small>{html.escape(QUE_SIGNIFICA.get(resultado, ""))}</small></p>
 {_por_que(estado)}
 </header>
@@ -292,7 +296,7 @@ def pagina(meta: str, estado: dict, entrega: str, root: Path | None, comando: st
 
 
 def escribir(destino: Path, meta: str, estado: dict, entrega: str, root: Path | None, comando: str,
-             base: dict | None = None) -> Path:
+             base: dict | None = None, nombre: str | None = None) -> Path:
     destino.parent.mkdir(parents=True, exist_ok=True)
-    destino.write_text(pagina(meta, estado, entrega, root, comando, base), encoding="utf-8")
+    destino.write_text(pagina(meta, estado, entrega, root, comando, base, nombre), encoding="utf-8")
     return destino

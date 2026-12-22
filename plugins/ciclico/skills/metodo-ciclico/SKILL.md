@@ -17,6 +17,7 @@ Eres el **conductor**. El autor te delegó una meta completa: `$ARGUMENTS`. La l
 - **El guardián** (hook del plugin) está activo mientras haya un ciclo abierto. Sabe qué papel hace cada llamada y niega lo que no le toca: el ejecutor solo escribe en su copia, nadie toca lo congelado ni lee lo oculto, git es de solo lectura (los commits los hace `ciclo.py`). Una negación no se rodea: se entiende y se sigue por el camino previsto.
 - **Rama propia.** Todo pasa en `ciclico/NNN-nombre`. `ciclo.py` hace los commits ahí; **no hay push, merge ni nada sobre la rama de origen.** Integrarla lo decide el autor al final.
 - **Los papeles** son agentes del plugin y se lanzan con `subagent_type` `ciclico:<papel>`. El modelo ya viene en cada uno; no pases `model`. Cuando varios van «en paralelo», lánzalos **en el mismo mensaje**.
+- **La meta se nombra con su título.** Ante el autor, en el chat, en las preguntas y en el resumen, la meta es siempre «Meta NNN · título» (el `nombre` que dan `nuevo` y `estado`), nunca la carpeta ni un código solo. Lo mismo para las entradas del BACKLOG: «B1 · el título de la entrada».
 - **Lo que no está escrito no existe.** Todo queda en `ciclos/NNN-nombre/`; nada va a la memoria privada de Claude Code.
 
 | Papel | Cuándo | Cuántos |
@@ -42,8 +43,10 @@ Eres el **conductor**. El autor te delegó una meta completa: `$ARGUMENTS`. La l
 
 ## 0 · Arrancar o retomar
 
-1. `CICLO estado`. Si hay un ciclo abierto, **retómalo**: no abras otro. Mira `fase` y `ciclo` y sigue en el paso que toca. Lo que ya está en el disco (hipótesis, marcadores, críticas, veredicto) no se repite; las copias que siguen vivas están en `git worktree list`. Dile al autor en una línea qué retomas.
-2. Si no hay ninguno: elige un nombre corto en kebab-case para la meta (`exportar-excel`) y corre `CICLO nuevo <nombre> <la meta literal>`. Si para porque el árbol está sucio, díselo al autor y termina: no guardes ni descartes sus cambios.
+1. `CICLO estado`. Si hay un ciclo abierto, **retómalo**: no abras otro. Si dice `"sin_titulo": true` (se abrió con una versión sin títulos), ponle uno con `CICLO titular <título>`, con las reglas del paso 2. Mira `fase` y `ciclo` y sigue en el paso que toca. Lo que ya está en el disco (hipótesis, marcadores, críticas, veredicto) no se repite; las copias que siguen vivas están en `git worktree list`. Dile al autor en una línea qué retomas.
+2. Si no hay ninguno, elige dos nombres y corre `CICLO nuevo <nombre> --titulo "<título>" <la meta literal>`:
+   - **El título** dice qué entrega la meta, en pocas palabras y desde el lado del autor, de modo que se entienda leído solo: «El Excel con los mismos totales que el PDF», «El arnés no deja un pase viejo tras un error de argumentos». No vale un código («B1», «S0»), «resolver B1», «ajustes» ni «pendientes»: si la meta nombra una entrada del BACKLOG o una slice, el título describe su resultado. Máximo 90 caracteres. `nuevo` rechaza uno que no diga qué entrega; si lo rechaza, escribe uno mejor, no lo rodees.
+   - **El nombre** es la versión corta en kebab-case para la carpeta y la rama (`excel-mismos-totales`), tampoco un código solo. Si para porque el árbol está sucio, díselo al autor y termina: no guardes ni descartes sus cambios.
 
 ## 1 · Ciclo 0: el contrato
 
@@ -104,7 +107,7 @@ Lo alegan el analista (contradicción o imposible), el estratega (`Parado: la ú
 5. **Al autor**, un resumen corto que se lea en la terminal sin abrir nada (máximo 15 líneas), con este formato y nada más:
 
    ```
-   ## <meta> · <resultado>
+   ## Meta NNN · <título> · <resultado>
    **Pedido:** <una línea>
    **Entregado:** <una línea; criterios en la base → al final, con el número>
    **Probado:** <una línea: qué se midió; las ocultas incluidas>
@@ -113,7 +116,7 @@ Lo alegan el analista (contradicción o imposible), el estratega (`Parado: la ú
    ```
 
    Si el resultado es `bloqueado`, «Entregado» dice qué se intentó y «Queda abierto» explica el bloqueo en una línea.
-6. **La decisión, con una pregunta cerrada.** El autor no tiene que leer `entrega.md` para decidir. Con `AskUserQuestion`, una sola pregunta «¿Qué hago con <meta>?», con la recomendada primero y cada opción con su consecuencia en una línea:
+6. **La decisión, con una pregunta cerrada.** El autor no tiene que leer `entrega.md` para decidir. Con `AskUserQuestion`, una sola pregunta «¿Qué hago con Meta NNN · <título>?», con la recomendada primero y cada opción con su consecuencia en una línea:
 
    | Resultado | Opciones (en este orden) |
    | --- | --- |

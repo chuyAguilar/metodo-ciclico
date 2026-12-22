@@ -1,9 +1,9 @@
-# Contrato · {{META}}
+# Contrato · {{NOMBRE}}
 
 Lo escribe el agente `analista` en el ciclo 0 y lo congela `ciclo.py congelar` en el commit base. Después **nadie lo cambia**: el guardián niega la escritura y la puerta de integración rechaza el candidato que lo toque. Cambiar el objetivo a mitad de camino es una trampa (invariante 3 del brief). Si el contrato resulta inviable, se escala; no se edita. Cada sección sustituye su línea de relleno; `congelar` no acepta un contrato al que le quede alguna.
 
 **Pedido del autor, literal:** {{PEDIDO}}
-**Rama:** `{{RAMA}}` · **Abierto:** {{FECHA}}
+**Carpeta:** `ciclos/{{META}}/` · **Rama:** `{{RAMA}}` · **Abierto:** {{FECHA}}
 
 ## Objetivo
 

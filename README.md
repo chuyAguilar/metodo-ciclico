@@ -46,6 +46,8 @@ ciclo N   estratega -> K hipótesis distintas
 cierre    investigador (si es un bloqueo) -> relator -> entrega.md -> ciclo.py terminar
 ```
 
+Cada meta lleva un **título que dice qué entrega**, y así se nombra en todo: «Meta 002 · El arnés no deja un pase viejo tras un error de argumentos», nunca «B1» ni la carpeta. `ciclo.py nuevo` no abre una meta con un título que no lo diga (un código, «ajustes», «pendientes»).
+
 Todo queda en `ciclos/NNN-nombre/`, en la rama `ciclico/NNN-nombre`. Si la sesión se corta, vuelve a escribir `/ciclico:metodo-ciclico` en el mismo repo: retoma donde iba.
 
 Al terminar te da un resumen corto y **una pregunta cerrada**: integrar, seguir con lo abierto en otra meta, ver la entrega o dejarlo en la rama. Solo hace lo que elijas; sin terminal interactiva (`claude -p`) no integra nada.

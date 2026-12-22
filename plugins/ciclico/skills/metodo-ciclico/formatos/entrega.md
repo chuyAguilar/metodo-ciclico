@@ -1,4 +1,4 @@
-# Entrega · <meta> · <resultado>
+# Entrega · Meta <NNN> · <título> · <resultado>
 
 La escribe el `relator` en `ciclos/<meta>/entrega.md` con su propio contexto, **solo a partir de los archivos** del ciclo y de git. `ciclo.py terminar` exige las siete secciones. Cada afirmación lleva su marca: **[medido]** (un comando con su salida o un marcador), **[revisado]** (lo leyó un crítico o el juez, con su archivo) o **[sin validar]** (nadie lo comprobó). Lo que no tiene marca no va.
 
