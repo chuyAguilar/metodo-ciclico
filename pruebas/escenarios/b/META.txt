@@ -1,0 +1,1 @@
+El módulo inventario/inventario.py funciona pero está desordenado (una función enorme con lógica repetida). Déjalo limpio y mantenible sin cambiar en nada su comportamiento actual: el stock, el log, los errores y el reporte tienen que salir idénticos para cualquier entrada.

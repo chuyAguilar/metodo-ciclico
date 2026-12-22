@@ -1,0 +1,77 @@
+# metodo-ciclico
+
+El plugin hermano de `metodo-claude`. Allá el autor autoriza cada plan y hace cada commit. Aquí **se delega una meta completa** y Claude la trabaja en ciclos autónomos (planear, ejecutar, verificar, criticar, corregir) hasta un estado suficiente o un bloqueo real confirmado, **sin aprobaciones intermedias y sin tocar la rama principal**. Al final entrega un informe con evidencia y la integración la decides tú.
+
+El modo estricto (`metodo-claude`) no cambia: son dos plugins aparte.
+
+## Instalar
+
+Dentro de Claude Code, un comando a la vez:
+
+```text
+/plugin marketplace add chuyAguilar/metodo-ciclico
+```
+
+```text
+/plugin install ciclico@metodo-ciclico
+```
+
+Sal con `/exit` y vuelve a abrir `claude`. Para probarlo sin instalarlo: `claude --plugin-dir ./plugins/ciclico`.
+
+Necesita **git** y **Python 3** (solo biblioteca estándar), para el guardián y para `ciclo.py`.
+
+## Usar
+
+En el repo del proyecto, con el árbol limpio (todo commiteado):
+
+```text
+/ciclico:metodo-ciclico Agrega la exportación a Excel con los mismos totales que el PDF en todos los casos de prueba
+```
+
+Lo que pasa:
+
+```
+ciclo 0   analista -> contrato.md + guardia.json     (criterios medibles, lo vedado)
+          autor-pruebas -> pruebas de aceptación + casos ocultos
+          ciclo.py congelar -> commit base           (lo nuevo falla, lo viejo pasa)
+             |
+ciclo N   estratega -> K hipótesis distintas
+          K ejecutores en paralelo, cada uno en su copia de git
+          K verificadores -> ciclo.py medir           (copia limpia + pruebas de la base + ocultas)
+          embudo -> los finalistas aptos
+          3 críticos por finalista (corrección, diseño, integridad), en paralelo
+          juez -> veredicto -> ciclo.py integrar | descartar | registrar
+          ciclo.py siguiente -> seguir | suficiente | estancado | agotado | escalar
+             |
+cierre    investigador (si es un bloqueo) -> relator -> entrega.md -> ciclo.py terminar
+```
+
+Todo queda en `ciclos/NNN-nombre/`, en la rama `ciclico/NNN-nombre`. Si la sesión se corta, vuelve a escribir `/ciclico:metodo-ciclico` en el mismo repo: retoma donde iba.
+
+Al terminar te da el comando para integrar la rama. **Ese paso lo das tú:**
+
+```bash
+git switch main && git merge --no-ff ciclico/001-exportar-excel
+```
+
+## Lo que se garantiza y cómo
+
+| Qué | Cómo | Quién lo hace cumplir |
+| --- | --- | --- |
+| La rama principal no se toca | Todo en `ciclico/NNN-nombre`; git de escritura solo por `ciclo.py`; sin push ni merge | El guardián (hook) y `ciclo.py` |
+| No se hace trampa | El contrato y las pruebas se congelan en el commit base; se mide en limpio **restaurando las pruebas de la base**; casos ocultos que el ejecutor no ve; un crítico de integridad | `ciclo.py medir` e `integrar`, el guardián |
+| Cada quien su papel | 12 agentes con herramientas limitadas; los críticos y el juez no tienen Bash ni edición | Claude Code (`tools:`) y el guardián |
+| Entra solo lo que se midió y eligió el juez | La puerta compara el árbol medido, el veredicto y la mejora del puntaje | `ciclo.py integrar` |
+| Saber cuándo parar | Reglas deterministas: todo verde sin bloqueantes ni mayores = suficiente; la misma firma en N ciclos o N ciclos sin mejora = estancado; tope de ciclos | `ciclo.py siguiente` |
+| No inventar requisitos | Una sola ronda de preguntas antes del ciclo 1; un bloqueo se confirma con segunda opinión | El investigador |
+| Datos privados | `prohibidos` del contrato: ni se leen ni se escriben | El guardián |
+
+**Lo que no se garantiza** (y está en el BACKLOG): lo que un programa escribe por dentro (`python script.py`), rutas armadas en variables de la shell y el soporte en Windows sin probar.
+
+## Validar el plugin
+
+```bash
+python3 scripts/validar.py
+```
+
+Revisa los manifiestos, el frontmatter de los 12 agentes y de la skill, las referencias cruzadas y las líneas largas, y corre las pruebas unitarias y `claude plugin validate .`. Los escenarios A, B y C del brief se corren de verdad con `pruebas/escenarios/correr.sh <a|b|c> [tope_usd]` y se comprueban por separado con `pruebas/escenarios/verificar.py`.

@@ -1,0 +1,1 @@
+El facturador hoy exporta a PDF (facturador/pdf.py). Agrega la exportación de una factura a Excel (.xlsx), con los mismos totales (subtotal, IVA y total) que el PDF en todos los casos de facturador/casos.py. Sin dependencias nuevas: solo la biblioteca estándar de Python.
