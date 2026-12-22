@@ -127,7 +127,9 @@ class TestCiclos(Base):
     def test_shell_no_escribe_lo_vedado(self):
         self.niega("Bash", {"command": f"echo x > ciclos/{self.meta}/veredictos/c1.json"})
         self.niega("Bash", {"command": "cat .ocultas/x/test.py"})
-        self.niega("Bash", {"command": "cat ciclos/x/estado.json"})
+        self.deja("Bash", {"command": "cat ciclos/x/estado.json ciclos/x/guardia.json"})
+        self.niega("Bash", {"command": "echo {} > ciclos/x/estado.json"})
+        self.niega("Bash", {"command": f"cd ciclos/{self.meta}/candidatos && cat > informe.md"})
         self.niega("Bash", {"command": "ls secretos/"}, "ejecutor")
         c = self.copia("agent-e")
         self.niega("Bash", {"command": "sed -i s/6/0/ pruebas/aceptacion/test_a.py"}, "ejecutor", cwd=c)
@@ -135,6 +137,18 @@ class TestCiclos(Base):
         self.deja("Bash", {"command": f"cd {c} && python3 -m unittest 2>&1 | tail -5"}, "ejecutor", cwd=c)
         self.niega("Bash", {"command": "echo hola > nota.txt"}, "verificador")
         self.deja("Bash", {"command": "python3 -m unittest pruebas.aceptacion.test_a 2>&1"}, "verificador")
+
+    def test_falsos_positivos_de_la_corrida_a(self):
+        c = self.copia("agent-e")
+        self.deja("Bash", {"command": "sed -i '/^X = /d' calc.py && timeout 60 python3 -m unittest discover -s "
+                                      "pruebas/aceptacion"}, "ejecutor", cwd=c)
+        self.deja("Bash", {"command": "which ciclo.py soffice python3"}, "autor-pruebas")
+        self.deja("Bash", {"command": "git archive HEAD | tar -t | head"}, "autor-pruebas")
+        self.deja("Write", self.w("/tmp/ap-ref/calc.py"), "autor-pruebas")
+        self.deja("Write", self.w("/tmp/borrador.txt"), "ejecutor", cwd=c)
+        self.niega("Write", self.w(Path.home() / "no-existe-ciclico" / "x.py"), "ejecutor", cwd=c)
+        self.deja("Bash", {"command": "d=$(mktemp -d); cd $d && printf 'a,1' > a.csv"}, "analista")
+        self.niega("Bash", {"command": "printf 'a' > nota.txt"}, "analista")
 
     def test_lanzamientos(self):
         self.niega("Agent", {"subagent_type": "ciclico:ejecutor", "prompt": "x"})

@@ -327,6 +327,10 @@ class TestDecidir(unittest.TestCase):
         self.assertFalse(ciclo.coincide("src/sqlite_util.py", reglas))
         self.assertTrue(ciclo.coincide("a/b/c.db", ["*.db"]))
 
+    def test_prohibidos_no_llevan_ocultas(self):
+        g = {"intensidad": "M", "congelados": ["p/"], "prohibidos": [".ocultas/"], "medicion": [], "presupuesto": {}}
+        self.assertTrue(any(".ocultas" in e for e in ciclo.errores_guardia(g)))
+
     def test_congelados_sin_patrones(self):
         g = {"intensidad": "M", "congelados": ["pruebas/*.py"], "medicion": [], "presupuesto": {}}
         self.assertTrue(any("sin patrones" in e for e in ciclo.errores_guardia(g)))

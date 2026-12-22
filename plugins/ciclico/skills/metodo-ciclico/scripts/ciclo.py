@@ -335,6 +335,8 @@ def errores_guardia(g: dict) -> list[str]:
         if any(any(c in str(x) for c in "*?[!") for x in g.get(clave) or []):
             falla_patron = f"{clave} lleva rutas exactas, sin patrones ni «!» (se restauran o enlazan una por una)"
             e.append(falla_patron)
+    if any(coincide(".ocultas/x", [p]) or coincide("ciclos/x", [p]) for p in g.get("prohibidos") or []):
+        e.append("prohibidos no lleva .ocultas/ ni ciclos/: esas las cuida el guardián por papel")
     if not g.get("congelados"):
         e.append("congelados está vacío: las pruebas de aceptación tienen que quedar congeladas")
     med = g.get("medicion")

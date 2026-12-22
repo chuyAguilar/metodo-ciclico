@@ -23,6 +23,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "metodo-ciclico" / "scripts"))
@@ -34,13 +35,19 @@ COMANDOS = ("Bash", "PowerShell")
 LANZAR = ("Agent", "Task")
 PAPELES = ("conductor", "analista", "autor-pruebas", "explorador", "estratega", "ejecutor", "verificador",
            "critico-correccion", "critico-diseno", "critico-integridad", "juez", "investigador", "relator")
-GIT_LECTURA = {"status", "log", "diff", "show", "rev-parse", "ls-files", "ls-tree", "blame", "grep", "describe",
+GIT_LECTURA = {"archive", "status", "log", "diff", "show", "rev-parse", "ls-files", "ls-tree", "blame", "grep", "describe",
                "shortlog", "cat-file", "merge-base", "rev-list", "name-rev", "for-each-ref", "help", "version"}
 CICLO_POR_PAPEL = {"conductor": None, "verificador": {"medir", "estado", "ranking"}, "ejecutor": {"enlazar", "estado"}}
 ESCRIBE_PROGRAMAS = re.compile(r"(^|[\s;&|(])(rm|mv|cp|touch|mkdir|rmdir|tee|truncate|ln|chmod|chown|install|dd|"
                                r"remove-item|move-item|copy-item|new-item|set-content|add-content|out-file)\b", re.I)
 REDIRECCION = re.compile(r"(?<![0-9&])>>?(?!\s*&)(?!\s*/dev/null)")
 SED_I = re.compile(r"\b(sed|perl)\b[^|;&]*\s-i")
+INVOCA_CICLO = re.compile(r"(?:^|[\s;&|(])(?:python3?|py)(?:\s+-\S+)*\s+[\"']?[^\s\"']*ciclo\.py[\"']?\s+([a-z]+)")
+TEMPORALES = tuple(sorted({p.rstrip("/") for p in (tempfile.gettempdir(), os.environ.get("TMPDIR", ""), "/tmp") if p}))
+
+
+def es_temporal(a: Path) -> bool:
+    return any(str(a) == t or str(a).startswith(t + "/") for t in TEMPORALES)
 
 
 def niega(motivo: str) -> None:
@@ -117,14 +124,18 @@ def decidir_escritura(papel, destino: Path, cwd: Path, root: Path, meta, fase, g
             return "el ejecutor escribe solo en su propia copia (lánzalo con isolation: \"worktree\")"
         rr = relativa(destino, copia.resolve())
         if rr is None:
-            return f"el ejecutor escribe solo dentro de su copia {copia.name}"
+            if es_temporal(destino) and relativa(destino, root) is None:
+                return None
+            return f"el ejecutor escribe solo dentro de su copia {copia.name} (o en la carpeta temporal)"
         for clase in ("congelados", "prohibidos", "fuera_de_alcance", "estado_del_ciclo"):
             if ciclo.coincide(rr, r[clase]):
                 return f"{rr} está en {clase.replace('_', ' ')} del contrato"
         return None
     rel = relativa(destino, root)
     if rel is None:
-        return None if papel == "conductor" else "fuera del repo no escribe ningún papel del ciclo"
+        if papel == "conductor" or es_temporal(destino):
+            return None  # lo temporal del sistema no es del repo: borradores, implementaciones de referencia
+        return "fuera del repo solo se escribe en la carpeta temporal del sistema"
     if ciclo.coincide(rel, [f"ciclos/{meta}/estado.json"]):
         return "estado.json solo lo escribe ciclo.py"
     if ciclo.coincide(rel, r["prohibidos"]):
@@ -173,32 +184,40 @@ def decidir_comando(papel, comando: str, cwd, root, meta, fase, guardia) -> str 
             return f"el comando nombra {token}, prohibido en el contrato"
     if ".ocultas" in bajo and not (papel == "autor-pruebas" and fase == "contrato"):
         return "el comando nombra las pruebas ocultas"
-    if re.search(r"estado\.json|guardia\.json", bajo) and not re.search(r"ciclo\.py", bajo):
-        return "estado.json y guardia.json se leen con Read y los cambia solo ciclo.py"
+    usa_temporal = "mktemp" in bajo or "$TMPDIR" in bajo or any(t in bajo for t in TEMPORALES)
+    en_ciclos = False
     for t in trozos(bajo):
         m = re.match(r"^\s*(?:\w+=\S+\s+)*git\s+(?:-C\s+\S+\s+|--no-optional-locks\s+|-c\s+\S+\s+)*(\S+)(.*)$", t)
         if m:
             verbo, resto = m.group(1), m.group(2)
             if verbo == "branch" and not re.search(r"\s-(d|D|m|M|c|C|f)\b|--delete|--move|--copy|--force", resto):
-                continue
-            if verbo in ("worktree", "stash") and re.match(r"\s*list\b", resto):
-                continue
-            if verbo not in GIT_LECTURA:
+                pass
+            elif verbo in ("worktree", "stash") and re.match(r"\s*list\b", resto):
+                pass
+            elif verbo not in GIT_LECTURA:
                 return f"git {verbo}: en un ciclo git es de solo lectura; commits e integración los hace ciclo.py"
-        m = re.search(r"ciclo\.py[\"']?\s+([a-z]+)", t)
+        m = INVOCA_CICLO.search(t)
         if m:
             permitidos = CICLO_POR_PAPEL.get(papel, {"estado"})
             if permitidos is not None and m.group(1) not in permitidos:
                 return f"ciclo.py {m.group(1)} no es del papel {papel}"
-    escribe_algo = bool(ESCRIBE_PROGRAMAS.search(bajo) or REDIRECCION.search(bajo) or SED_I.search(bajo))
-    if escribe_algo and fase != "contrato":
-        for p in r["congelados"]:
-            if p.rstrip("/") in bajo:
-                return f"el comando escribiría sobre {p}, congelado"
-    if escribe_algo and "ciclos/" in bajo and "ciclo.py" not in bajo:
-        return "en ciclos/ se escribe con la herramienta de cada papel o con ciclo.py, no desde la shell"
-    if escribe_algo and papel in ("analista", "verificador", "investigador", "ajeno"):
-        return f"{papel} no escribe archivos desde la shell"
+            continue
+        if re.match(r"^\s*(cd|pushd)\s", t):
+            en_ciclos = "ciclos/" in t
+            continue
+        # cada tramo se juzga por sí mismo: «escribe» y «la ruta» tienen que estar en el mismo tramo
+        if not (ESCRIBE_PROGRAMAS.search(t) or REDIRECCION.search(t) or SED_I.search(t)):
+            continue
+        if re.search(r"estado\.json|guardia\.json", t):
+            return "estado.json y guardia.json los cambia solo ciclo.py (leerlos sí se puede)"
+        if fase != "contrato":
+            for p in r["congelados"]:
+                if p.rstrip("/") in t:
+                    return f"el comando escribiría sobre {p}, congelado"
+        if "ciclos/" in t or en_ciclos:
+            return "en ciclos/ se escribe con la herramienta de cada papel o con ciclo.py, no desde la shell"
+        if papel in ("analista", "verificador", "investigador", "ajeno") and not usa_temporal:
+            return f"{papel} no escribe archivos desde la shell (salvo en una carpeta temporal: mktemp)"
     if papel == "ejecutor":
         copia = copia_de(cwd, root)
         if copia is None:
