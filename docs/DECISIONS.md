@@ -10,6 +10,7 @@ Registro de decisiones (ADR). **Aditivo:** un ADR nunca se reescribe; si se reem
 - ADR-004 · Un guardián propio por papel, no los hooks del método estricto · 2026-12-21 · aceptado
 - ADR-005 · Nada se copia al proyecto, así que no hay actualización por huellas · 2026-12-21 · aceptado
 - ADR-006 · El ganador lo da `ciclo.mejora` y lo vigente se mide con el mismo rigor · 2026-12-22 · aceptado
+- ADR-007 · En un ciclo nadie lee fuera del proyecto salvo lo necesario para trabajar · 2026-12-22 · aceptado
 
 ---
 
@@ -60,4 +61,12 @@ Registro de decisiones (ADR). **Aditivo:** un ADR nunca se reescribe; si se reem
 **Decisión.** La regla vive solo en `ciclo.mejora`: puntaje `[pasan, −bloqueantes, −mayores]` estrictamente mayor que el de lo vigente, con una sola excepción (una base sin diagnóstico exige pasar más criterios a quien trae bloqueantes). `ciclo.errores_ganador` la recalcula sobre los finalistas (los que tienen críticas) y `revisar`, `integrar` y `registrar` se niegan a un veredicto que no cuadre. Los críticos dicen, por cada bloqueante o mayor, si también está en lo vigente; el juez lo anota con `"candidato": "vigente"`, cuenta contra lo vigente y, si nadie gana, queda abierto en `estado.json`.
 
 **Consecuencias.** El juez solo desempata por simplicidad y escribe lecciones; no decide quién mejora. Cambiar un bloqueante por otro con menos mayores sí entra: nunca se integra algo con más bloqueantes que lo vigente. Las metas abiertas con 0.3.0 siguen con la regla nueva al actualizar el plugin (es menor: sus archivos no cambian de forma).
+
+## ADR-007 · En un ciclo nadie lee fuera del proyecto salvo lo necesario para trabajar · 2026-12-22 · aceptado
+
+**Contexto.** Claude Code no carga las carpetas hermanas, pero una sesión con Bash permitido puede leerlas (`cat ~/Dev/otro/…`), y Read fuera del repo solo pide permiso. El guardián protegía `prohibidos` y los papeles dentro del repo, no el resto de la carpeta personal: otros proyectos, notas, `~/.claude/projects`, credenciales. Una meta que corre sola toda la noche no debería poder leer nada de eso.
+
+**Decisión.** Mientras hay un ciclo abierto, el guardián niega a todos los papeles (conductor incluido) leer, con Read, Grep, Glob o una ruta escrita en un comando, cualquier cosa de la carpeta personal fuera del repo, salvo la carpeta del plugin y las de herramientas instaladas (`~/.local`, `~/.cache`, `~/.cargo`, `~/.nvm`…). Fuera de la carpeta personal (sistema y temporales) no restringe. Si el objetivo necesita otra carpeta, el analista la declara en `guardia.json` `leer_fuera` (ruta absoluta, sin patrones, nunca credenciales ni `~/.claude`), y queda congelada y a la vista del juez.
+
+**Consecuencias.** Cierra la lectura de carpetas ajenas por las herramientas y por rutas escritas; no la de un programa que las abra por dentro ni la de rutas armadas en variables (B1, la misma frontera). Para un cierre total hace falta el sandbox del sistema operativo (`sandbox` de Claude Code o un contenedor), que el README explica como opción.
 

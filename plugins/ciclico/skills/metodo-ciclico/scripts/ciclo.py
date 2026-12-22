@@ -388,13 +388,18 @@ def errores_guardia(g: dict) -> list[str]:
     e = []
     if g.get("intensidad") not in INTENSIDADES:
         e.append("intensidad tiene que ser S, M o L")
-    for clave in ("congelados", "prohibidos", "fuera_de_alcance", "enlazar"):
+    for clave in ("congelados", "prohibidos", "fuera_de_alcance", "enlazar", "leer_fuera"):
         if not isinstance(g.get(clave, []), list):
             e.append(f"{clave} tiene que ser una lista")
     for clave in ("congelados", "enlazar"):
         if any(any(c in str(x) for c in "*?[!") for x in g.get(clave) or []):
             falla_patron = f"{clave} lleva rutas exactas, sin patrones ni «!» (se restauran o enlazan una por una)"
             e.append(falla_patron)
+    for x in g.get("leer_fuera") or []:
+        if not str(x).startswith(("/", "~")) or any(c in str(x) for c in "*?["):
+            e.append(f"leer_fuera lleva carpetas absolutas, sin patrones: «{x}»")
+        elif re.search(r"(^|/)\.(ssh|aws|gnupg|claude|config)(/|$)", str(x)) or str(x).rstrip("/") in ("~", "/home"):
+            e.append(f"leer_fuera no abre credenciales, la configuración ni la carpeta personal entera: «{x}»")
     if any(coincide(".ocultas/x", [p]) or coincide("ciclos/x", [p]) for p in g.get("prohibidos") or []):
         e.append("prohibidos no lleva .ocultas/ ni ciclos/: esas las cuida el guardián por papel")
     if not g.get("congelados"):

@@ -87,6 +87,35 @@ def copia_de(cwd: Path, root: Path):
     return base / r.split("/")[0]
 
 
+PLUGIN = Path(__file__).resolve().parents[1]
+# Dentro de la carpeta personal solo se leen las de herramientas instaladas (intérpretes, cachés de paquetes).
+HERRAMIENTAS = (".local", ".cache", ".cargo", ".rustup", ".npm", ".nvm", ".pyenv", ".bun", ".deno", ".volta",
+                ".sdkman", ".gradle", ".m2", "go", ".conda", "miniconda3", "anaconda3", ".gitconfig", ".config/git")
+
+
+def dentro(a: Path, base) -> bool:
+    b = str(Path(base).expanduser().resolve()) if base else ""
+    return bool(b) and (str(a) == b or str(a).startswith(b.rstrip("/") + "/"))
+
+
+def ajena(a: Path, root: Path, guardia: dict) -> bool:
+    """¿`a` está fuera de lo que un papel puede leer? El repo, el plugin, lo del sistema y lo temporal se leen; en la
+    carpeta personal, solo las herramientas y lo que el contrato declare en «leer_fuera»."""
+    if dentro(a, root) or dentro(a, PLUGIN) or dentro(a, os.environ.get("CLAUDE_PLUGIN_ROOT")):
+        return False
+    casa = Path.home().resolve()
+    if not dentro(a, casa):
+        return False  # /usr, /etc, /opt, /tmp…: el sistema y lo temporal
+    if any(dentro(a, casa / h) for h in HERRAMIENTAS):
+        return False
+    return not any(dentro(a, x) for x in guardia.get("leer_fuera") or [])
+
+
+def motivo_ajena(a: Path) -> str:
+    return (f"{a} está fuera del proyecto: en un ciclo se lee solo el repo, la skill, lo temporal y las herramientas "
+            "instaladas (si hace falta otra carpeta, el analista la declara en guardia.json «leer_fuera»)")
+
+
 def reglas(guardia: dict, meta: str) -> dict:
     return ciclo.vedados(guardia, meta)
 
@@ -155,6 +184,8 @@ def decidir_lectura(papel, rutas, cwd, root, meta, fase, guardia) -> str | None:
     r = reglas(guardia, meta)
     for p in rutas:
         a = ruta_absoluta(p, cwd)
+        if ajena(a, root, guardia):
+            return motivo_ajena(a)
         for raiz in filter(None, (root, copia_de(cwd, root))):
             rel = relativa(a, raiz.resolve())
             if rel is None:
@@ -173,6 +204,13 @@ def trozos(comando: str) -> list[str]:
 def decidir_comando(papel, comando: str, cwd, root, meta, fase, guardia) -> str | None:
     r = reglas(guardia, meta)
     bajo = comando.replace("\\", "/")
+    casa = str(Path.home())
+    expandido = re.sub(r"\$\{?HOME\}?", casa, bajo)
+    for token in re.split(r"[\s'\"=<>|;&()`:,]+", expandido):
+        if token.startswith(("/", "~")) or token == ".." or token.startswith("../") or "/../" in token:
+            fijo = re.split(r"[*?\[{$]", token, maxsplit=1)[0]
+            if fijo and ajena(ruta_absoluta(fijo, cwd), root, guardia):
+                return motivo_ajena(ruta_absoluta(fijo, cwd))
     for token in re.split(r"[\s'\"=<>|;&()`]+", bajo):
         if not token:
             continue
@@ -276,6 +314,11 @@ def decidir(payload: dict) -> str | None:
         patron = " ".join(str(entrada.get(k) or "") for k in ("pattern", "glob"))
         if ".ocultas" in patron and not (papel == "autor-pruebas" and fase == "contrato"):
             return "las pruebas ocultas no se leen hasta la entrega"
+        for pat in (str(entrada.get(k) or "") for k in ("pattern", "glob")):
+            if pat.startswith(("/", "~")):
+                fijo = re.split(r"[*?\[{]", pat, maxsplit=1)[0]
+                if ajena(ruta_absoluta(fijo or "/", cwd), root, guardia):
+                    return motivo_ajena(ruta_absoluta(fijo, cwd))
         return decidir_lectura(papel, rutas, cwd, root, meta, fase, guardia)
     if herramienta in COMANDOS:
         return decidir_comando(papel, str(entrada.get("command") or ""), cwd, root, meta, fase, guardia)

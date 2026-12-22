@@ -70,6 +70,7 @@ python3 <carpeta de la skill>/scripts/ciclo.py fusionar   # integra la meta cerr
 | Saber cuándo parar | Reglas deterministas: todo verde sin bloqueantes ni mayores = suficiente; un hallazgo que sobrevive N intentos de cerrarlo, o N ciclos sin mejora = estancado; tope de ciclos | `ciclo.py siguiente` |
 | No inventar requisitos | Una sola ronda de preguntas antes del ciclo 1; un bloqueo se confirma con segunda opinión | El investigador |
 | Datos privados | `prohibidos` del contrato: ni se leen ni se escriben | El guardián |
+| Tus otras carpetas | En un ciclo ningún papel lee fuera del repo, salvo la skill, lo temporal, el sistema y las herramientas instaladas; una carpeta extra se declara en `leer_fuera` | El guardián |
 
 **Lo que no se garantiza** (y está en el BACKLOG): lo que un programa escribe por dentro (`python script.py`), rutas armadas en variables de la shell y el soporte en Windows sin probar.
 

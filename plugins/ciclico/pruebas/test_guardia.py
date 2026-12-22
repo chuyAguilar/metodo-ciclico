@@ -107,6 +107,41 @@ class TestCiclos(Base):
         self.niega("Bash", {"command": f"sqlite3 {c}/datos/agenda.sqlite .tables"}, "ejecutor", cwd=c)
         self.deja("Bash", {"command": "cat .env.example && python3 -m unittest"}, "ejecutor", cwd=c)
 
+    def test_no_lee_carpetas_ajenas(self):
+        casa = self.root.parent  # la carpeta personal de la prueba: el repo y una carpeta hermana
+        otra = casa / "otro-proyecto"
+        otra.mkdir()
+        (otra / "notas.md").write_text("privado")
+        (casa / ".local" / "bin").mkdir(parents=True)
+        viejo = os.environ.get("HOME")
+        os.environ["HOME"] = str(casa)
+        try:
+            c = self.copia("agent-e")
+            for papel, cwd in ((None, None), ("juez", None), ("ejecutor", c)):
+                self.assertIn("fuera del proyecto", self.niega("Read", {"file_path": str(otra / "notas.md")}, papel, cwd=cwd))
+                self.niega("Grep", {"pattern": "x", "path": str(otra)}, papel, cwd=cwd)
+                self.niega("Glob", {"pattern": f"{otra}/**/*.md"}, papel, cwd=cwd)
+                self.niega("Bash", {"command": f"cat {otra}/notas.md"}, papel, cwd=cwd)
+                self.niega("Bash", {"command": "ls ~/otro-proyecto"}, papel, cwd=cwd)
+                self.niega("Bash", {"command": "cat $HOME/otro-proyecto/notas.md"}, papel, cwd=cwd)
+                self.niega("Read", {"file_path": str(casa / ".ssh" / "id_ed25519")}, papel, cwd=cwd)
+            self.niega("Bash", {"command": "cat ../otro-proyecto/notas.md"})
+            self.niega("Bash", {"command": "cd .. && ls"})
+            # lo necesario para trabajar sí
+            self.deja("Read", {"file_path": str(self.root / "calc.py")}, "juez")
+            self.deja("Read", {"file_path": str(guardia.PLUGIN / "skills" / "metodo-ciclico" / "SKILL.md")})
+            self.deja("Bash", {"command": f"{casa}/.local/bin/uv run pytest -q && ls /usr/lib /tmp"}, "ejecutor", cwd=c)
+            self.deja("Bash", {"command": "grep -n '/^def /' calc.py; python3 -c 'print(1)' > /dev/null"}, "ejecutor",
+                      cwd=c)
+            self.deja("Read", {"file_path": "/etc/os-release"}, "juez")
+            # lo que el contrato declara
+            g = json.loads((self.d / "guardia.json").read_text())
+            g["leer_fuera"] = [str(otra)]
+            (self.d / "guardia.json").write_text(json.dumps(g))
+            self.deja("Read", {"file_path": str(otra / "notas.md")}, "juez")
+        finally:
+            os.environ["HOME"] = viejo
+
     def test_git_de_solo_lectura(self):
         self.deja("Bash", {"command": "git --no-optional-locks status --short"})
         self.deja("Bash", {"command": "git log --oneline -3 && git diff --stat"})

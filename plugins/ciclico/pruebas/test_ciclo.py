@@ -475,6 +475,12 @@ class TestDecidir(unittest.TestCase):
         self.assertFalse(ciclo.coincide("src/sqlite_util.py", reglas))
         self.assertTrue(ciclo.coincide("a/b/c.db", ["*.db"]))
 
+    def test_leer_fuera_sin_credenciales_ni_patrones(self):
+        base = {"intensidad": "M", "congelados": ["p/"], "medicion": [], "presupuesto": {}}
+        for malo in ("~/.ssh", "~", "~/.claude/projects", "../otro", "~/Dev/*"):
+            self.assertTrue(any("leer_fuera" in e for e in ciclo.errores_guardia({**base, "leer_fuera": [malo]})), malo)
+        self.assertFalse(any("leer_fuera" in e for e in ciclo.errores_guardia({**base, "leer_fuera": ["~/Dev/lib"]})))
+
     def test_prohibidos_no_llevan_ocultas(self):
         g = {"intensidad": "M", "congelados": ["p/"], "prohibidos": [".ocultas/"], "medicion": [], "presupuesto": {}}
         self.assertTrue(any(".ocultas" in e for e in ciclo.errores_guardia(g)))

@@ -4,6 +4,7 @@
   "congelados": ["pruebas/aceptacion/"],
   "prohibidos": [],
   "fuera_de_alcance": [],
+  "leer_fuera": [],
   "ocultas_destino": "pruebas/ocultas/",
   "enlazar": [],
   "preparar": "",
