@@ -83,10 +83,27 @@ def main() -> int:
     sk = frontmatter(SKILL / "SKILL.md")
     if sk.get("name") != "metodo-ciclico":
         falla("la skill no se llama metodo-ciclico")
+    skills = sorted(p.parent.name for p in (PLUGIN / "skills").glob("*/SKILL.md"))
+    for nombre in skills:
+        fm = frontmatter(PLUGIN / "skills" / nombre / "SKILL.md")
+        if fm.get("name") != nombre or not fm.get("description"):
+            falla(f"skills/{nombre}/SKILL.md: el name no coincide con su carpeta o falta la description")
+        cuerpo = (PLUGIN / "skills" / nombre / "SKILL.md").read_text(encoding="utf-8")
+        if nombre != "metodo-ciclico" and "../metodo-ciclico/scripts/ciclo.py" not in cuerpo:
+            falla(f"skills/{nombre}/SKILL.md no dice dónde está ciclo.py")
+        for sub in re.findall(r"`CICLO ([a-z]+)", cuerpo):
+            if f'add_parser("{sub}")' not in (SKILL / "scripts" / "ciclo.py").read_text(encoding="utf-8"):
+                falla(f"skills/{nombre}/SKILL.md usa CICLO {sub}, que ciclo.py no tiene")
+    for plantilla in ("claude-md.md", "invariantes.md"):
+        if not (PLUGIN / "skills" / "iniciar-proyecto" / "plantillas" / plantilla).exists():
+            falla(f"falta la plantilla iniciar-proyecto/plantillas/{plantilla}")
+    cambios = (PLUGIN / "CAMBIOS.md").read_text(encoding="utf-8") if (PLUGIN / "CAMBIOS.md").exists() else ""
+    if not re.search(rf"^## {re.escape(ciclo.VERSION)} · ", cambios, re.M):
+        falla(f"CAMBIOS.md no tiene la entrada de la versión {ciclo.VERSION}")
     textos = {p: p.read_text(encoding="utf-8") for p in PLUGIN.rglob("*") if p.suffix in (".md", ".json", ".py")}
     for p, t in textos.items():
         for papel in re.findall(r"ciclico:([a-z-]+)", t):
-            if papel not in agentes and papel != "metodo-ciclico":
+            if papel not in agentes and papel not in skills:
                 falla(f"{p.relative_to(RAIZ)}: nombra ciclico:{papel}, que no existe")
         for fmt in re.findall(r"formatos/([a-z-]+\.(?:md|json))", t):
             if not (SKILL / "formatos" / fmt).exists():
@@ -101,7 +118,7 @@ def main() -> int:
     cmd = hj["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
     if "hooks/guardia.py" not in cmd:
         falla("hooks.json no llama a hooks/guardia.py")
-    pasos.append("skill, papeles, formatos y hook referenciados")
+    pasos.append(f"{len(skills)} skills, papeles, formatos, plantillas, CAMBIOS.md y hook referenciados")
 
     # 4. líneas largas
     largas = [f"{p.relative_to(RAIZ)}:{i}" for p in list(textos) + [RAIZ / "README.md", RAIZ / "CLAUDE.md"]

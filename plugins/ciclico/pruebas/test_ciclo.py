@@ -405,6 +405,16 @@ class TestCiclo(Repo):
         self.assertIn("ciclico/002-encima", self.parado("deshacer"))
         self.assertIn("Deshecho", self.ok("deshacer", "--aun-asi"))
 
+    def test_metas_dice_si_cada_una_se_integro(self):
+        self.cerrada()
+        m = json.loads(self.ok("metas"))["metas"]
+        self.assertEqual([(x["nombre"], x["resultado"], x["integrada"]) for x in m],
+                         [("Meta 001 · La suma total de una lista de números", "suficiente", False)])
+        self.ok("fusionar")
+        self.assertTrue(json.loads(self.ok("metas"))["metas"][0]["integrada"])
+        sh(self.root, "branch", "-D", "ciclico/001-sumar")  # sin la rama (borrada o un clon) sigue contando
+        self.assertTrue(json.loads(self.ok("metas"))["metas"][0]["integrada"])
+
     def test_fusionar_con_arbol_sucio_para(self):
         self.cerrada()
         (self.root / "nota.txt").write_text("x")
@@ -472,6 +482,86 @@ class TestCiclo(Repo):
 
     def test_fuera_de_la_carpeta_de_copias_no_se_toca(self):
         self.assertIn("no es una copia", self.parado("medir", str(self.root), "c1-h1"))
+
+
+class TestProyecto(Repo):
+    def piezas(self):
+        return {x["id"]: x for x in json.loads(self.ok("proyecto"))["piezas"]}
+
+    def test_sin_preparar_dice_lo_que_falta_y_los_permisos_que_chocan(self):
+        (self.root / "SPECS").mkdir()
+        (self.root / "SPECS" / "NORTH_STAR.md").write_text("# Norte\n")
+        (self.root / "SPECS" / "INVARIANTS.md").write_text("# Inv\n")
+        (self.root / ".claude").mkdir()
+        (self.root / ".claude" / "settings.json").write_text(json.dumps(
+            {"permissions": {"deny": ["Read(.env)", "Read(.env.*)", "Read(~/.ssh/*)", "Bash(git push *)"]}}))
+        p = self.piezas()
+        self.assertEqual(p["config"]["estado"], "falta")
+        self.assertEqual(p["hoja_de_ruta"]["candidatos"], ["SPECS/NORTH_STAR.md"])
+        self.assertEqual(p["invariantes"]["candidatos"], ["SPECS/INVARIANTS.md"])
+        self.assertEqual(p["claude_md"]["estado"], "falta")
+        self.assertEqual(p["permisos"]["estado"], "choca")
+        self.assertIn("Read(.env.*) (settings.json) niega .env.example", p["permisos"]["detalle"])
+        (self.root / ".claude" / "settings.json").write_text(json.dumps({"permissions": {"deny": ["Edit(src/**)"]}}))
+        self.assertIn(".env no está negado", self.piezas()["permisos"]["detalle"])
+
+    def test_preparar_declara_la_hoja_de_ruta_y_crea_el_backlog(self):
+        (self.root / "NORTH_STAR.md").write_text("# Norte\n")
+        self.assertIn("no existe", self.parado("preparar", "--hoja-de-ruta", "NADA.md"))
+        cfg = json.loads(self.ok("preparar", "--hoja-de-ruta", "NORTH_STAR.md"))
+        self.assertEqual((cfg["hoja_de_ruta"], cfg["version"]), ("NORTH_STAR.md", ciclo.VERSION))
+        self.assertIn("Índice de lo abierto", (self.root / "docs" / "BACKLOG.md").read_text())
+        p = self.piezas()
+        self.assertEqual([p[k]["estado"] for k in ("config", "hoja_de_ruta", "backlog")], ["ok"] * 3)
+        (self.root / "CLAUDE.md").write_text("# P\n\n" + ciclo.MARCA_CLAUDE + "\n")
+        self.assertEqual(self.piezas()["claude_md"]["estado"], "ok")
+        cfg = json.loads((self.root / ".claude" / "ciclico.json").read_text())
+        cfg["version"] = "0.0.1"
+        (self.root / ".claude" / "ciclico.json").write_text(json.dumps(cfg))
+        self.assertEqual(self.piezas()["config"]["estado"], "desactualizada")
+        self.assertEqual(json.loads(self.ok("preparar"))["hoja_de_ruta"], "NORTH_STAR.md")  # conserva lo declarado
+
+    def test_preparar_no_con_una_meta_abierta(self):
+        sh(self.root, "add", "-A")
+        self.ok("nuevo", "sumar", "--titulo", "La suma total de una lista de números", "una", "meta")
+        self.assertIn("meta abierta", self.parado("preparar"))
+
+    def test_las_invariantes_llegan_al_estado(self):
+        (self.root / "INV.md").write_text("# I\n")
+        self.ok("preparar", "--invariantes", "INV.md")
+        sh(self.root, "add", "-A")
+        sh(self.root, "commit", "-qm", "prepara")
+        self.ok("nuevo", "sumar", "--titulo", "La suma total de una lista de números", "una", "meta")
+        self.assertEqual(json.loads(self.ok("estado"))["invariantes"], "INV.md")
+
+    def marketplace(self, version, cambios=""):
+        mk = Path(self.tmp.name) / "mk" / "plugins" / "ciclico"
+        (mk / ".claude-plugin").mkdir(parents=True, exist_ok=True)
+        (mk / ".claude-plugin" / "plugin.json").write_text(json.dumps({"version": version}))
+        (mk / "CAMBIOS.md").write_text(cambios)
+        os.environ["CICLICO_MARKETPLACE"] = str(mk.parents[1])
+        self.addCleanup(os.environ.pop, "CICLICO_MARKETPLACE", None)
+
+    def test_actualizar_dice_que_trae_y_si_es_el_momento(self):
+        v = ciclo.version_tupla(ciclo.VERSION)
+        nueva = f"{v[0]}.{v[1] + 1}.0"
+        self.marketplace(nueva, f"# Cambios\n\n## {nueva} · hoy\n\n- Algo nuevo.\n\n## {ciclo.VERSION} · ayer\n\n- Lo viejo.\n")
+        r = json.loads(self.ok("actualizar"))
+        self.assertTrue(r["nueva"] and r["seguro"])
+        self.assertEqual([c["version"] for c in r["cambios"]], [nueva])
+        self.assertIn("Algo nuevo", r["cambios"][0]["texto"])
+        self.ok("nuevo", "sumar", "--titulo", "La suma total de una lista de números", "una", "meta")
+        r = json.loads(self.ok("actualizar"))
+        self.assertFalse(r["seguro"])
+        self.assertIn("cambia reglas", r["motivo"])
+        self.marketplace(ciclo.VERSION)
+        self.assertFalse(json.loads(self.ok("actualizar"))["nueva"])
+
+    def test_cambia_reglas_sigue_el_semver_del_plugin(self):
+        self.assertFalse(ciclo.cambia_reglas("0.5.0", "0.5.3"))
+        self.assertTrue(ciclo.cambia_reglas("0.5.0", "0.6.0"))
+        self.assertTrue(ciclo.cambia_reglas("1.2.0", "2.0.0"))
+        self.assertFalse(ciclo.cambia_reglas("1.2.0", "1.2.9"))
 
 
 class TestDecidir(unittest.TestCase):

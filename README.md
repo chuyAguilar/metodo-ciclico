@@ -60,6 +60,16 @@ python3 <carpeta de la skill>/scripts/ciclo.py fusionar   # integra la meta cerr
 python3 <carpeta de la skill>/scripts/ciclo.py deshacer   # revierte esa integración con un commit propio
 ```
 
+### Los comandos alrededor de las metas
+
+| Comando | Para qué |
+| --- | --- |
+| `/ciclico:retomar` | Dónde va el proyecto respecto a su hoja de ruta, qué espera de ti y el comando de la siguiente meta. Solo lee |
+| `/ciclico:iniciar-proyecto` | Una pasada, con tu «autorizado»: declara la hoja de ruta y las invariantes en `.claude/ciclico.json`, agrega el bloque del método a `CLAUDE.md`, crea el BACKLOG y revisa que los permisos protejan los secretos sin bloquear lo que una meta necesita |
+| `/ciclico:actualizar-metodo` | Si hay versión nueva, qué trae (de `CAMBIOS.md`) y si es buen momento: entre metas, nunca con una a medias |
+| `/ciclico:actualizar-proyecto` | Lleva al proyecto lo que cambió en las plantillas de `iniciar-proyecto`, sin pisar lo suyo |
+
+
 ## Lo que se garantiza y cómo
 
 | Qué | Cómo | Quién lo hace cumplir |

@@ -36,7 +36,7 @@ import tempfile
 import time
 from pathlib import Path
 
-VERSION = "0.5.0"  # la misma que plugins/ciclico/.claude-plugin/plugin.json (scripts/validar.py lo comprueba)
+VERSION = "0.6.0"  # la misma que plugins/ciclico/.claude-plugin/plugin.json (scripts/validar.py lo comprueba)
 AQUI = Path(__file__).resolve().parent
 FORMATOS = AQUI.parent / "formatos"
 FASES = ("contrato", "ciclos", "entrega", "cerrado")
@@ -962,9 +962,19 @@ def deshecha(root: Path, estado: dict) -> str | None:
 
 
 def integrada(root: Path, estado: dict) -> bool:
-    return subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", estado.get("rama", "-"),
-                           estado.get("rama_origen", "-")], capture_output=True).returncode == 0 \
-        and not deshecha(root, estado)
+    rama, origen = estado.get("rama", "-"), estado.get("rama_origen", "-")
+    if subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "-q", f"refs/heads/{rama}"],
+                      capture_output=True).returncode:
+        # sin la rama (borrada, o un clon): la carpeta de la meta solo llega al origen integrándola
+        r = subprocess.run(["git", "-C", str(root), "show", f"{origen}:ciclos/{estado.get('meta', '-')}/estado.json"],
+                           capture_output=True, text=True)
+        try:
+            dentro_origen = r.returncode == 0 and json.loads(r.stdout).get("fase") == "cerrado"
+        except ValueError:
+            dentro_origen = False
+        return dentro_origen and not deshecha(root, estado)
+    return subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", rama, origen],
+                          capture_output=True).returncode == 0 and not deshecha(root, estado)
 
 
 def abiertos(d: Path, estado: dict) -> dict:
@@ -1142,6 +1152,196 @@ def cmd_deshacer(a) -> None:
           "Para volver a integrarla: ciclo.py fusionar")
 
 
+CONFIG = Path(".claude") / "ciclico.json"
+MARCA_CLAUDE = "<!-- ciclico -->"
+# Lo que un proyecto tiene que poder hacer y lo que tiene que quedar negado (lo prueba `proyecto` contra sus permisos).
+PERMITIDAS = (".env.example", "ciclos/001-x/contrato.md", ".claude/worktrees/agent-x/src/a.py",
+              "pruebas/aceptacion/test_a.py", "docs/BACKLOG.md")
+NEGADAS = (".env", ".env.local")
+
+
+def config_proyecto(root: Path) -> dict:
+    f = root / CONFIG
+    try:
+        return leer_json(f) if f.exists() else {}
+    except (OSError, ValueError):
+        return {"ilegible": True}
+
+
+def version_tupla(v) -> tuple:
+    try:
+        return tuple(int(x) for x in str(v).split("."))
+    except ValueError:
+        return (0,)
+
+
+def _regla_ruta(regla: str):
+    """`Read(.env.*)` -> `.env.*`; None si la regla no es de archivos del proyecto (otra herramienta, ruta absoluta)."""
+    m = re.fullmatch(r"(Read|Edit|Write|MultiEdit|NotebookEdit)\((.+)\)", regla.strip())
+    if not m:
+        return None
+    r = m.group(2).strip()
+    if r.startswith(("//", "~")):
+        return None
+    return r[2:] if r.startswith("./") else r.lstrip("/")
+
+
+def revisar_permisos(root: Path) -> dict:
+    reglas = []
+    for nombre in ("settings.json", "settings.local.json"):
+        f = root / ".claude" / nombre
+        try:
+            deny = ((leer_json(f).get("permissions") or {}).get("deny") or []) if f.exists() else []
+        except (OSError, ValueError):
+            deny = []
+        reglas += [(nombre, r) for r in deny if isinstance(r, str)]
+    choques = [f"{r} ({n}) niega {p}" for n, r in reglas if (x := _regla_ruta(r)) for p in PERMITIDAS
+               if coincide(p, [x]) or coincide(p, [x.replace("**/", "")])]
+    lectura = [x for _, r in reglas if r.startswith("Read(") and (x := _regla_ruta(r))]
+    sin_negar = [p for p in NEGADAS if not any(coincide(p, [x]) for x in lectura)]
+    return {"choques": choques, "sin_negar": sin_negar}
+
+
+def candidatos(root: Path, patrones) -> list:
+    vistos = []
+    for carpeta in (root, root / "docs", root / "SPECS", root / "specs"):
+        for pat in patrones:
+            vistos += [p.relative_to(root).as_posix() for p in sorted(carpeta.glob(pat)) if p.is_file()]
+    return sorted(set(vistos))
+
+
+def piezas_proyecto(root: Path) -> list:
+    """Qué tiene el proyecto de lo que monta `iniciar-proyecto`: ok, falta, choca o desactualizada."""
+    cfg = config_proyecto(root)
+    p = []
+    if not cfg:
+        p.append({"id": "config", "ruta": CONFIG.as_posix(), "estado": "falta"})
+    elif cfg.get("ilegible") or version_tupla(cfg.get("version")) < version_tupla(VERSION):
+        p.append({"id": "config", "ruta": CONFIG.as_posix(), "estado": "desactualizada" if not cfg.get("ilegible")
+                  else "choca", "detalle": f"plantillas {cfg.get('version')}, método {VERSION}"})
+    else:
+        p.append({"id": "config", "ruta": CONFIG.as_posix(), "estado": "ok"})
+    for clave, pats in (("hoja_de_ruta", ("*NORTH_STAR*.md", "*ROADMAP*.md", "*HOJA*RUTA*.md", "*hoja-de-ruta*.md")),
+                        ("invariantes", ("*INVARIANT*.md", "*invariant*.md"))):
+        ruta = cfg.get(clave)
+        if ruta and (root / ruta).is_file():
+            p.append({"id": clave, "ruta": ruta, "estado": "ok"})
+        else:
+            p.append({"id": clave, "ruta": ruta, "estado": "falta", "candidatos": candidatos(root, pats)})
+    claude = root / "CLAUDE.md"
+    p.append({"id": "claude_md", "ruta": "CLAUDE.md", "estado": "ok" if claude.is_file() and MARCA_CLAUDE in
+              claude.read_text(encoding="utf-8") else "falta"})
+    bl = cfg.get("backlog") or "docs/BACKLOG.md"
+    p.append({"id": "backlog", "ruta": bl, "estado": "ok" if (root / bl).is_file() else "falta"})
+    perm = revisar_permisos(root)
+    p.append({"id": "permisos", "ruta": ".claude/settings.json", "estado": "choca" if perm["choques"] else
+              ("falta" if perm["sin_negar"] else "ok"), "detalle": "; ".join(perm["choques"] + [
+                  f"{x} no está negado para Read" for x in perm["sin_negar"]]) or None})
+    return p
+
+
+def cmd_proyecto(a) -> None:
+    root = raiz_principal()
+    d, _ = abierta(root)
+    print(json.dumps({"metodo": VERSION, "plantillas": config_proyecto(root).get("version"),
+                      "meta_abierta": d.name if d is not None else None, "piezas": piezas_proyecto(root)},
+                     ensure_ascii=False, indent=2))
+
+
+def cmd_preparar(a) -> None:
+    """Escribe `.claude/ciclico.json` y crea el BACKLOG si falta. Lo demás (CLAUDE.md, invariantes, permisos) lo
+    escribe quien corre `iniciar-proyecto`, con el «autorizado» del autor."""
+    root = raiz_principal()
+    d, _ = abierta(root)
+    if d is not None:
+        raise Parado(f"hay una meta abierta (ciclos/{d.name}/): prepara el proyecto cuando cierre")
+    cfg = {k: v for k, v in config_proyecto(root).items() if k != "ilegible"}
+    for clave in ("hoja_de_ruta", "invariantes"):
+        valor = getattr(a, clave)
+        if valor:
+            if not (root / valor).is_file():
+                raise Parado(f"{clave}: no existe {valor} en el repo")
+            cfg[clave] = rel(valor)
+    cfg["backlog"] = cfg.get("backlog") or "docs/BACKLOG.md"
+    cfg["version"] = VERSION
+    (root / ".claude").mkdir(exist_ok=True)
+    (root / CONFIG).write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    bl = root / cfg["backlog"]
+    if not bl.exists():
+        bl.parent.mkdir(parents=True, exist_ok=True)
+        bl.write_text("# BACKLOG\n\nLo que queda pendiente, con número y título. Lo llenan las metas al cerrar.\n\n"
+                      "## Índice de lo abierto\n\n*Alta: 0 · Media: 0 · Baja: 0.*\n", encoding="utf-8")
+    print(json.dumps(cfg, ensure_ascii=False))
+
+
+def cambia_reglas(vieja, nueva) -> bool:
+    """Semver del plugin: el mayor rompe ciclos abiertos y el menor cambia reglas o papeles (con 0.x, el menor
+    cuenta como mayor)."""
+    v, n = version_tupla(vieja) + (0, 0), version_tupla(nueva) + (0, 0)
+    return v[:2] != n[:2]
+
+
+def marketplace() -> Path:
+    return Path(os.environ.get("CICLICO_MARKETPLACE") or
+                Path.home() / ".claude" / "plugins" / "marketplaces" / "metodo-ciclico") / "plugins" / "ciclico"
+
+
+def cambios(texto: str, desde: str, hasta: str) -> list:
+    """Las entradas de CAMBIOS.md con versión > desde y <= hasta, de la más nueva a la más vieja."""
+    out = []
+    for m in re.finditer(r"^## (\d+\.\d+\.\d+)[^\n]*\n(.*?)(?=^## \d|\Z)", texto, re.M | re.S):
+        if version_tupla(desde) < version_tupla(m.group(1)) <= version_tupla(hasta):
+            out.append({"version": m.group(1), "texto": m.group(2).strip()})
+    return out
+
+
+def cmd_actualizar(a) -> None:
+    """¿Hay versión nueva, qué trae y si es buen momento para pasar el proyecto a ella (no la instala)."""
+    root = raiz_principal()
+    mk = marketplace()
+    try:
+        disponible = leer_json(mk / ".claude-plugin" / "plugin.json").get("version")
+    except (OSError, ValueError):
+        disponible = None
+    texto = (mk / "CAMBIOS.md").read_text(encoding="utf-8") if (mk / "CAMBIOS.md").exists() else ""
+    d, estado = abierta(root)
+    nueva = bool(disponible) and version_tupla(disponible) > version_tupla(VERSION)
+    if not nueva:
+        seguro, motivo = True, "no hay una versión más nueva que la que corre"
+    elif d is None:
+        seguro, motivo = True, "no hay ninguna meta abierta"
+    elif cambia_reglas(estado.get("metodo") or VERSION, disponible):
+        seguro, motivo = False, (f"la meta abierta ({nombre_meta(d.name, estado)}) empezó con {estado.get('metodo')} y "
+                                 f"{disponible} cambia reglas o papeles: termínala con la versión que tiene")
+    else:
+        seguro, motivo = False, (f"hay una meta abierta ({nombre_meta(d.name, estado)}): actualiza al cerrarla, para que "
+                                 "toda la meta se mida con una sola versión")
+    print(json.dumps({"instalada": VERSION, "disponible": disponible, "nueva": nueva, "seguro": seguro,
+                      "motivo": motivo, "meta_abierta": d.name if d is not None else None,
+                      "cambios": cambios(texto, VERSION, disponible) if nueva else []}, ensure_ascii=False, indent=2))
+
+
+def cmd_metas(a) -> None:
+    """Todas las metas del repo con su resultado y si se integraron: lo que lee `retomar`."""
+    root = raiz_principal()
+    lista = []
+    for d, e in metas(root):
+        item = {"meta": d.name, "nombre": nombre_meta(d.name, e), "fase": e.get("fase"), "ciclo": e.get("ciclo"),
+                "resultado": e.get("resultado"), "pedido": e.get("pedido"), "cerrado": e.get("cerrado"),
+                "cerrado_con": e.get("cerrado_con"), "metodo": e.get("metodo"),
+                "abiertos": [f"{h['firma']} ({h['gravedad']})" for h in e.get("hallazgos_vigentes") or []]}
+        if e.get("fase") == "cerrado" and e.get("rama"):
+            item["integrada"] = integrada(root, e)
+            item["deshecha"] = bool(deshecha(root, e))
+        lista.append(item)
+    cfg = config_proyecto(root)
+    print(json.dumps({"metas": lista, "hoja_de_ruta": cfg.get("hoja_de_ruta"), "invariantes": cfg.get("invariantes"),
+                      "backlog": cfg.get("backlog") or ("docs/BACKLOG.md" if (root / "docs/BACKLOG.md").exists()
+                                                        else None), "rama": git(root, "branch", "--show-current",
+                                                                                check=False)},
+                     ensure_ascii=False, indent=2))
+
+
 def cmd_estado(a) -> None:
     root = raiz_principal()
     d, estado = abierta(root)
@@ -1150,7 +1350,8 @@ def cmd_estado(a) -> None:
         print(json.dumps({"abierto": None, "cerrados": [nombre_meta(x.name, e) for x, e in ultimos]},
                          ensure_ascii=False))
         return
-    corto = {"nombre": nombre_meta(d.name, estado), "sin_titulo": not estado.get("titulo")}
+    corto = {"nombre": nombre_meta(d.name, estado), "sin_titulo": not estado.get("titulo"),
+             "invariantes": config_proyecto(root).get("invariantes")}
     corto.update({k: estado.get(k) for k in ("meta", "fase", "resultado", "rama", "rama_origen", "ciclo",
                                         "puntaje_vigente", "hallazgos_vigentes", "ultimo_integrado")})
     g = d / "guardia.json"
@@ -1202,6 +1403,12 @@ def main(argv=None) -> int:
     s = sub.add_parser("fusionar")
     s.add_argument("meta", nargs="?")
     s.add_argument("--con-bloqueantes", metavar="MOTIVO")
+    sub.add_parser("proyecto")
+    s = sub.add_parser("preparar")
+    s.add_argument("--hoja-de-ruta", dest="hoja_de_ruta")
+    s.add_argument("--invariantes")
+    sub.add_parser("actualizar")
+    sub.add_parser("metas")
     s = sub.add_parser("opciones")
     s.add_argument("meta", nargs="?")
     s = sub.add_parser("deshacer")

@@ -1,7 +1,7 @@
 {
   "name": "ciclico",
-  "description": "Delega una meta completa con /ciclico:metodo-ciclico: se trabaja en ciclos autónomos (planear, ejecutar en paralelo, verificar, criticar, corregir) en una rama propia, sin aprobaciones intermedias, hasta un estado suficiente o un bloqueo real confirmado.",
-  "version": "0.5.0",
+  "description": "Delega una meta completa con /ciclico:metodo-ciclico: se trabaja en ciclos autónomos (planear, ejecutar en paralelo, verificar, criticar, corregir) en una rama propia, sin aprobaciones intermedias, hasta un estado suficiente o un bloqueo real confirmado. Con /ciclico:retomar, /ciclico:iniciar-proyecto, /ciclico:actualizar-metodo y /ciclico:actualizar-proyecto.",
+  "version": "0.6.0",
   "author": {
     "name": "chuyAguilar"
   }

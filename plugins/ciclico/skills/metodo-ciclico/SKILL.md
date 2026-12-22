@@ -51,7 +51,7 @@ Eres el **conductor**. El autor te delegó una meta completa: `$ARGUMENTS`. La l
 ## 1 · Ciclo 0: el contrato
 
 1. **Exploradores** (opcional, en paralelo), uno por zona: «Meta: `ciclos/<meta>/` · Zona: `<carpeta o tema>`».
-2. **Analista:** «Ciclo: `ciclos/<meta>/` · Pedido: <literal> · Mapas: <rutas o ninguno>».
+2. **Analista:** «Ciclo: `ciclos/<meta>/` · Pedido: <literal> · Mapas: <rutas o ninguno> · Invariantes: <`invariantes` de `CICLO estado`, o «no declaradas»>».
 3. **Lo que devuelve el analista:**
    - *Contradicción o imposible:* lanza al `investigador` con lo alegado (§4). Si lo confirma, cierra como bloqueado (§5).
    - *Ambigüedad material:* **una sola** ronda de preguntas al autor con `AskUserQuestion` (cerradas, la recomendada primero). Escribe su respuesta, con la fecha, en «Supuestos y respuestas» de `contrato.md`, y ajusta `guardia.json` si hace falta. Si no puedes preguntar (no tienes `AskUserQuestion`, como en `claude -p`, o no hay respuesta), eso es un bloqueo: §4 y §5.
@@ -75,7 +75,7 @@ Eres el **conductor**. El autor te delegó una meta completa: `$ARGUMENTS`. La l
    Anota la línea `Copia:` de cada uno. Si uno devuelve `Parado`, su candidato no se mide (se descarta en el paso 8).
 4. **Verificadores**, uno por copia, en paralelo: «Candidato: cN-hK · Copia: <ruta> · Comando: `CICLO medir <copia> cN-hK`».
 5. **El embudo:** `CICLO ranking N`. Los finalistas son los primeros **aptos** (según la tabla de intensidad). Si no hay ninguno apto, no lances críticos: pasa al juez con los marcadores.
-6. **Críticos**, todas las lentes por finalista, en paralelo: «Candidato: cN-hK · Copia: <ruta> · Ciclo: `ciclos/<meta>/` · Skill: <carpeta> · Firmas abiertas: <`hallazgos_vigentes` de `CICLO estado`> · Vigente: <raíz del repo> (la rama del ciclo, lo integrado hasta ahora)».
+6. **Críticos**, todas las lentes por finalista, en paralelo: «Candidato: cN-hK · Copia: <ruta> · Ciclo: `ciclos/<meta>/` · Skill: <carpeta> · Firmas abiertas: <`hallazgos_vigentes` de `CICLO estado`> · Vigente: <raíz del repo> (la rama del ciclo, lo integrado hasta ahora) · Invariantes: <`invariantes` de `CICLO estado`, o «no declaradas»>».
 7. **Juez:** «Ciclo: N · Ciclo: `ciclos/<meta>/` · Skill: <carpeta> · Candidatos: <todos los ids> · Finalistas: <ids>».
 8. **La puerta y la limpieza:**
    - Primero `CICLO revisar N`. Si para con «el veredicto no sigue la regla», relanza al juez con el motivo literal (no discutas la regla: el ganador lo decide `ciclo.mejora`) y vuelve a revisar. Hasta que pase, no integres ni descartes nada.

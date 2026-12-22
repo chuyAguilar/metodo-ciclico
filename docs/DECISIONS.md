@@ -12,6 +12,7 @@ Registro de decisiones (ADR). **Aditivo:** un ADR nunca se reescribe; si se reem
 - ADR-006 · El ganador lo da `ciclo.mejora` y lo vigente se mide con el mismo rigor · 2026-12-22 · aceptado
 - ADR-007 · En un ciclo nadie lee fuera del proyecto salvo lo necesario para trabajar · 2026-12-22 · aceptado
 - ADR-008 · La pregunta del cierre la arma `ciclo.py` y una integración se deshace en un paso · 2026-12-22 · aceptado
+- ADR-009 · Los comandos del método original llegan como equivalentes cíclicos · 2026-12-22 · aceptado
 
 ---
 
@@ -82,4 +83,12 @@ Registro de decisiones (ADR). **Aditivo:** un ADR nunca se reescribe; si se reem
 - Si quedan solo menores, la recomendada es integrar y anotarlos, no otra meta (B9).
 
 **Consecuencias.** La recomendación sale de una regla con pruebas, no del criterio del conductor. Lo que no cubre: que el conductor ignore `opciones` (lo dice la skill, no lo impone el guardián, que se apaga al cerrar) o integre con `git` a mano; y que un crítico no marque `sensible` lo que sí lo es. Las elecciones quedan en los mensajes de commit, no en la bitácora.
+
+## ADR-009 · Los comandos del método original llegan como equivalentes cíclicos · 2026-12-22 · aceptado
+
+**Contexto.** El método original trae `retomar`, `actualizar-metodo`, `iniciar-proyecto` y `actualizar-proyecto`, y las skills de proyecto `planear`, `fase` y `cerrar-fase`. En el asistente, tras dos slices, el autor no sabía cómo seguir ni cuánto faltaba: el método decía qué hacer con cada meta, no dónde iba el proyecto.
+
+**Decisión.** Los cuatro comandos del plugin llegan como skills propias, reescritas para el ciclo, no copiadas: lo que se puede comprobar va a `ciclo.py` (`metas`, `proyecto`, `preparar`, `actualizar`), con pruebas. `iniciar-proyecto` es ligero (una pasada: `.claude/ciclico.json` con hoja de ruta, invariantes y versión de plantillas, el bloque de `CLAUDE.md`, el BACKLOG y los permisos). `planear`, `fase` y `cerrar-fase` no se traen, por decisión del autor: sus papeles los cubren los ciclos. Las invariantes declaradas llegan al analista y a los críticos.
+
+**Consecuencias.** `retomar` cuenta las etapas de la hoja de ruta por el pedido de cada meta, con criterio y no con un número: si el pedido no nombra la etapa, lo dice en «Ojo». B6 sigue abierta: nadie encadena las metas solo, pero `retomar` da el comando de la siguiente. `CAMBIOS.md` es obligatorio por versión.
 
