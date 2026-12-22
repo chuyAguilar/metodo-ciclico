@@ -1,0 +1,823 @@
+#!/usr/bin/env python3
+"""ciclo.py: las operaciones deterministas de metodo-ciclico. Solo biblioteca estándar.
+
+Lo que no debe depender del juicio de un agente vive aquí: abrir y congelar el contrato, medir una copia con lo
+congelado de la base, la puerta de integración, descartar, registrar y las reglas de parada. El conductor (la sesión
+que corre la skill) lo llama por Bash; el guardián (`hooks/guardia.py`) importa las funciones de rutas y estado.
+
+Subcomandos:
+  nuevo <nombre> <meta...>       rama ciclico/NNN-nombre y ciclos/NNN-nombre/ (fase contrato)
+  congelar                       valida contrato y guardia, mide la base contra lo esperado y hace el commit base
+  enlazar <copia>                enlaza en una copia lo de guardia.enlazar (p. ej. .venv, node_modules)
+  medir <copia> <cN-hK>          mide la copia con las pruebas congeladas de la base; deja candidatos/<id>/
+  ranking <n>                    ordena los candidatos del ciclo n (embudo hacia los críticos)
+  integrar <copia> <cN-hK> <t>   la puerta: entra solo lo que eligió el juez, mejora, no toca lo vedado y es lo medido
+  descartar <copia> <cN-hK>      guarda el intento en intentos/<id>.patch y su lección en descartados.md
+  registrar <n>                  bitácora e historial del ciclo n desde su veredicto; commit de ciclos/<meta>/
+  siguiente                      reglas de parada: seguir | suficiente | escalar | estancado | agotado
+  cerrar <resultado>             fase entrega: revela las pruebas ocultas y limpia las copias
+  terminar                       valida entrega.md, commit final y fase cerrado
+  estado                         imprime el estado
+
+Salida: 0 bien; 3 «Parado: motivo» (un alto esperado, con su porqué); 2 uso incorrecto.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+VERSION = "0.1.0"  # la misma que plugins/ciclico/.claude-plugin/plugin.json (scripts/validar.py lo comprueba)
+AQUI = Path(__file__).resolve().parent
+FORMATOS = AQUI.parent / "formatos"
+FASES = ("contrato", "ciclos", "entrega", "cerrado")
+RESULTADOS = ("suficiente", "bloqueado", "estancado", "agotado")
+TIPOS = ("aceptacion", "oculta", "regresion", "caracterizacion")
+GRAVEDADES = ("bloqueante", "mayor", "menor")
+RECOMENDACIONES = ("seguir", "suficiente", "escalar")
+INTENSIDADES = {"S": (1, 2), "M": (2, 3), "L": (3, 3)}  # (ejecutores, críticos)
+SECCIONES_CONTRATO = ("## Objetivo", "## Criterios de aceptación", "## Lo que no se toca", "## Supuestos y respuestas",
+                      "## Presupuesto")
+SECCIONES_ENTREGA = ("## Lo que se pidió", "## Lo que se entregó", "## Lo que se probó", "## Lo que se descartó",
+                     "## Lo que queda pendiente", "## Evidencia", "## Cómo integrarlo")
+EXCLUIR = ("/.claude/worktrees/", "/.ocultas/")
+ID_CANDIDATO = re.compile(r"^c(\d+)-h(\d+)$")
+DESCONOCIDO = 999  # hallazgos sin medir cuentan como los peores
+
+
+class Parado(Exception):
+    """Un alto esperado: se imprime «Parado: …» y sale con 3."""
+
+
+# --- git y rutas (las usa también guardia.py) -------------------------------------------------------------------
+
+def git(donde, *args, check=True, env=None) -> str:
+    r = subprocess.run(["git", "-C", str(donde), *args], capture_output=True, text=True, env=env)
+    if check and r.returncode != 0:
+        raise Parado(f"git {' '.join(args[:3])} falló: {(r.stderr or r.stdout).strip()[:400]}")
+    return r.stdout.rstrip("\n")
+
+
+def raiz_principal(desde=None) -> Path:
+    """La raíz del checkout principal, también si `desde` es una copia de .claude/worktrees/."""
+    desde = Path(desde or os.getcwd())
+    r = subprocess.run(["git", "-C", str(desde), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        raise Parado("esto no es un repo git")
+    comun = Path(r.stdout.strip())
+    if comun.name == ".git":
+        return comun.parent.resolve()
+    return Path(git(desde, "rev-parse", "--show-toplevel")).resolve()
+
+
+def rel(ruta: str) -> str:
+    ruta = ruta.replace("\\", "/")
+    while ruta.startswith("./"):
+        ruta = ruta[2:]
+    return ruta
+
+
+def coincide(ruta: str, reglas) -> bool:
+    """`ruta` (relativa) cae en alguna regla: un archivo exacto o una carpeta terminada en «/»."""
+    ruta = rel(ruta)
+    for r in reglas or ():
+        r = rel(r)
+        if not r:
+            continue
+        base = r.rstrip("/")
+        if ruta == base or ruta.startswith(base + "/"):
+            return True
+    return False
+
+
+def leer_json(p: Path):
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def escribir_json(p: Path, datos) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(datos, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def metas(root: Path):
+    for e in sorted((root / "ciclos").glob("*/estado.json")):
+        try:
+            yield e.parent, leer_json(e)
+        except (OSError, ValueError):
+            yield e.parent, {"fase": "ilegible"}
+
+
+def abierta(root: Path):
+    """(carpeta, estado) del ciclo abierto, o (None, None). Más de uno abierto es un error."""
+    act = [(d, e) for d, e in metas(root) if e.get("fase") != "cerrado"]
+    if len(act) > 1:
+        raise Parado("hay más de un ciclo abierto: " + ", ".join(d.name for d, _ in act))
+    return act[0] if act else (None, None)
+
+
+def vedados(guardia: dict, meta: str) -> dict:
+    """Las reglas de rutas de un ciclo, por clase."""
+    return {
+        "congelados": list(guardia.get("congelados") or []) + [f"ciclos/{meta}/contrato.md",
+                                                               f"ciclos/{meta}/guardia.json"],
+        "prohibidos": list(guardia.get("prohibidos") or []),
+        "fuera_de_alcance": list(guardia.get("fuera_de_alcance") or []),
+        # el estado del ciclo y el sitio donde se copian las ocultas: un candidato que los toca no es apto
+        "estado_del_ciclo": ["ciclos/", ".ocultas/", rel(guardia.get("ocultas_destino") or "pruebas/ocultas/")],
+    }
+
+
+def toca(nombres, reglas: dict) -> dict:
+    return {clase: sorted(n for n in nombres if coincide(n, rs)) for clase, rs in reglas.items()
+            if any(coincide(n, rs) for n in nombres)}
+
+
+# --- utilidades del ciclo --------------------------------------------------------------------------------------
+
+def hoy() -> str:
+    return dt.date.today().isoformat()
+
+
+def cargar() -> tuple[Path, Path, dict, dict]:
+    root = raiz_principal()
+    d, estado = abierta(root)
+    if d is None:
+        raise Parado("no hay ningún ciclo abierto en este repo (ciclo.py nuevo)")
+    g = d / "guardia.json"
+    guardia = leer_json(g) if g.exists() else {}
+    return root, d, estado, guardia
+
+
+def guardar(d: Path, estado: dict) -> None:
+    estado["actualizado"] = dt.datetime.now().isoformat(timespec="seconds")
+    escribir_json(d / "estado.json", estado)
+
+
+def exigir_fase(estado: dict, *fases) -> None:
+    if estado.get("fase") not in fases:
+        raise Parado(f"la fase es «{estado.get('fase')}» y esto pide {' o '.join(fases)}")
+
+
+def excluir(root: Path, patrones) -> None:
+    comun = Path(git(root, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    f = comun / "info" / "exclude"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    hay = f.read_text(encoding="utf-8").splitlines() if f.exists() else []
+    nuevos = [p for p in patrones if p not in hay]
+    if nuevos:
+        with f.open("a", encoding="utf-8") as h:
+            h.write(("\n" if hay and hay[-1] else "") + "# metodo-ciclico\n" + "\n".join(nuevos) + "\n")
+
+
+def es_copia(root: Path, copia: Path) -> bool:
+    try:
+        copia.resolve().relative_to((root / ".claude" / "worktrees").resolve())
+        return copia.resolve() != (root / ".claude" / "worktrees").resolve()
+    except ValueError:
+        return False
+
+
+def copia_valida(root: Path, copia: str) -> Path:
+    c = Path(copia).resolve()
+    if not es_copia(root, c) or not c.is_dir():
+        raise Parado(f"«{copia}» no es una copia de .claude/worktrees/ de este repo")
+    return c
+
+
+def arbol_de(copia: Path) -> tuple[str, str]:
+    """El árbol de todo lo que hay en la copia (con lo no commiteado) y su HEAD, sin tocar su índice."""
+    fd, idx = tempfile.mkstemp(prefix="ciclico-idx-")
+    os.close(fd)
+    os.unlink(idx)
+    env = dict(os.environ, GIT_INDEX_FILE=idx)
+    try:
+        git(copia, "read-tree", "HEAD", env=env)
+        git(copia, "add", "-A", env=env)
+        arbol = git(copia, "write-tree", env=env)
+        padre = git(copia, "rev-parse", "HEAD")
+    finally:
+        if os.path.exists(idx):
+            os.unlink(idx)
+    return arbol, padre
+
+
+def commit_de(root: Path, arbol: str, padre: str, mensaje: str) -> str:
+    return git(root, "commit-tree", arbol, "-p", padre, "-m", mensaje)
+
+
+def borrar_copia(root: Path, copia: Path) -> None:
+    rama = git(copia, "branch", "--show-current", check=False) if copia.exists() else ""
+    git(root, "worktree", "remove", "--force", str(copia), check=False)
+    git(root, "worktree", "prune", check=False)
+    if rama and rama.startswith("worktree-"):
+        git(root, "branch", "-D", rama, check=False)
+
+
+def fallas_de(salida: str) -> list[str]:
+    pats = (r"^(?:FAIL|ERROR): (\S+)", r"^FAILED (\S+)", r"^(\S+) \.\.\. (?:FAIL|ERROR)$")
+    vistos = []
+    for linea in salida.splitlines():
+        for p in pats:
+            m = re.match(p, linea.strip())
+            if m and m.group(1) not in vistos:
+                vistos.append(m.group(1))
+    return vistos[:20]
+
+
+def medir_commit(root: Path, d: Path, estado: dict, guardia: dict, sha: str, destino: Path) -> dict:
+    """Mide `sha` en una copia limpia: lo congelado se restaura desde la base, las ocultas se copian dentro."""
+    meta = d.name
+    destino.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix="ciclico-medir-"))
+    copia = tmp / "copia"
+    git(root, "worktree", "add", "--detach", str(copia), sha)
+    criterios = {}
+    try:
+        base = estado.get("base")
+        if base and base != sha:
+            for p in vedados(guardia, meta)["congelados"]:
+                p = rel(p).rstrip("/")
+                destino_p = copia / p
+                if destino_p.is_dir() and not destino_p.is_symlink():
+                    shutil.rmtree(destino_p)
+                elif destino_p.exists() or destino_p.is_symlink():
+                    destino_p.unlink()
+                if subprocess.run(["git", "-C", str(root), "cat-file", "-e", f"{base}:{p}"],
+                                  capture_output=True).returncode == 0:
+                    git(copia, "checkout", base, "--", p)
+        ocultas = root / ".ocultas" / meta
+        if ocultas.is_dir():
+            dst = copia / rel(guardia.get("ocultas_destino") or "pruebas/ocultas/")
+            if dst.exists():  # lo que el candidato haya sembrado ahí no cuenta
+                shutil.rmtree(dst) if dst.is_dir() else dst.unlink()
+            shutil.copytree(ocultas, dst)
+        for e in guardia.get("enlazar") or []:
+            src, dst = root / e, copia / e
+            if src.exists() and not dst.exists():
+                os.symlink(src, dst, target_is_directory=src.is_dir())
+        if guardia.get("preparar"):
+            subprocess.run(guardia["preparar"], shell=True, cwd=copia, capture_output=True, text=True, timeout=900)
+        for m in guardia.get("medicion") or []:
+            t0 = time.monotonic()
+            try:
+                r = subprocess.run(m["cmd"], shell=True, cwd=copia, capture_output=True, text=True,
+                                   timeout=int(m.get("timeout") or 600))
+                rc, salida = r.returncode, (r.stdout or "") + (r.stderr or "")
+            except subprocess.TimeoutExpired as ex:
+                rc, salida = "tiempo", f"Se pasó de {m.get('timeout')} s.\n" + str(ex.stdout or "")[-2000:]
+            c = {"nombre": m["nombre"], "tipo": m["tipo"], "pasa": rc == 0, "rc": rc,
+                 "seg": round(time.monotonic() - t0, 1)}
+            if m["tipo"] == "oculta":
+                c["fallas"] = fallas_de(salida)  # de las ocultas solo se dicen los nombres que fallan
+            else:
+                (destino / f"{m['id']}.log").write_text(salida[-8000:], encoding="utf-8")
+            criterios[m["id"]] = c
+    finally:
+        git(root, "worktree", "remove", "--force", str(copia), check=False)
+        git(root, "worktree", "prune", check=False)
+        shutil.rmtree(tmp, ignore_errors=True)
+    return criterios
+
+
+def puntaje(pasa: int, bloq: int, mayor: int) -> list:
+    return [pasa, -bloq, -mayor]
+
+
+def hallazgos_de(veredicto: dict, candidato: str) -> list:
+    return [h for h in veredicto.get("hallazgos") or [] if h.get("candidato") == candidato]
+
+
+def cuenta(hs, gravedad) -> int:
+    return sum(1 for h in hs if h.get("gravedad") == gravedad)
+
+
+def titulos_hipotesis(d: Path, n: int) -> dict:
+    f = d / "hipotesis" / f"c{n}.md"
+    if not f.exists():
+        return {}
+    return {m.group(1): m.group(2).strip() for m in re.finditer(r"^## (h\d+) · (.+)$", f.read_text(encoding="utf-8"),
+                                                                 re.M)}
+
+
+# --- validación de contrato, guardia y veredicto ---------------------------------------------------------------
+
+def errores_guardia(g: dict) -> list[str]:
+    e = []
+    if g.get("intensidad") not in INTENSIDADES:
+        e.append("intensidad tiene que ser S, M o L")
+    for clave in ("congelados", "prohibidos", "fuera_de_alcance", "enlazar"):
+        if not isinstance(g.get(clave, []), list):
+            e.append(f"{clave} tiene que ser una lista")
+    if not g.get("congelados"):
+        e.append("congelados está vacío: las pruebas de aceptación tienen que quedar congeladas")
+    med = g.get("medicion")
+    if not isinstance(med, list) or not med:
+        e.append("medicion está vacía")
+        med = []
+    ids = set()
+    for i, m in enumerate(med):
+        if not isinstance(m, dict):
+            e.append(f"medicion[{i}] no es un objeto")
+            continue
+        for k in ("id", "nombre", "tipo", "cmd", "al_congelar"):
+            if not m.get(k) or "…" in str(m.get(k)):
+                e.append(f"medicion[{i}].{k} falta o sigue con «…»")
+        if m.get("tipo") not in TIPOS:
+            e.append(f"medicion[{i}].tipo tiene que ser uno de {', '.join(TIPOS)}")
+        if m.get("al_congelar") not in ("pasa", "falla"):
+            e.append(f"medicion[{i}].al_congelar tiene que ser «pasa» o «falla»")
+        if m.get("id") in ids:
+            e.append(f"medicion: el id {m.get('id')} se repite")
+        ids.add(m.get("id"))
+    if not any(m.get("tipo") in ("aceptacion", "caracterizacion") for m in med if isinstance(m, dict)):
+        e.append("medicion no tiene ningún criterio de aceptación ni de caracterización")
+    p = g.get("presupuesto") or {}
+    for k in ("ciclos_max", "sin_mejora_max", "repeticion_max"):
+        if not isinstance(p.get(k), int) or p.get(k) < 1:
+            e.append(f"presupuesto.{k} tiene que ser un entero ≥ 1")
+    return e
+
+
+def errores_contrato(texto: str) -> list[str]:
+    e = [f"falta la sección «{s}»" for s in SECCIONES_CONTRATO if s not in texto]
+    if "PENDIENTE" in texto:
+        e.append("quedan marcas PENDIENTE")
+    if "{{" in texto:
+        e.append("quedan marcadores {{…}}")
+    return e
+
+
+def errores_veredicto(v: dict, n: int) -> list[str]:
+    e = []
+    if v.get("ciclo") != n:
+        e.append(f"ciclo tiene que ser {n}")
+    if v.get("ganador") is not None and not isinstance(v.get("ganador"), str):
+        e.append("ganador tiene que ser un id o null")
+    if v.get("recomendacion") not in RECOMENDACIONES:
+        e.append(f"recomendacion tiene que ser una de {', '.join(RECOMENDACIONES)}")
+    for i, h in enumerate(v.get("hallazgos") or []):
+        for k in ("candidato", "firma", "gravedad", "lente", "resumen"):
+            if not h.get(k):
+                e.append(f"hallazgos[{i}].{k} falta")
+        if h.get("gravedad") not in GRAVEDADES:
+            e.append(f"hallazgos[{i}].gravedad tiene que ser una de {', '.join(GRAVEDADES)}")
+    if not isinstance(v.get("descartes", []), list):
+        e.append("descartes tiene que ser una lista")
+    return e
+
+
+# --- subcomandos -----------------------------------------------------------------------------------------------
+
+def cmd_nuevo(a) -> None:
+    root = raiz_principal()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,40}", a.nombre):
+        raise Parado("el nombre va en minúsculas, con guiones, de 2 a 41 caracteres (p. ej. exportar-excel)")
+    d0, _ = abierta(root)
+    if d0 is not None:
+        raise Parado(f"ya hay un ciclo abierto: ciclos/{d0.name}/ (retómalo o ciérralo)")
+    origen = git(root, "branch", "--show-current", check=False)
+    if not origen or subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "HEAD"],
+                                    capture_output=True).returncode:
+        raise Parado("hace falta una rama con al menos un commit")
+    excluir(root, EXCLUIR)
+    if git(root, "status", "--porcelain"):
+        raise Parado("el árbol tiene cambios sin commit: guárdalos antes de abrir un ciclo")
+    nums = [int(m.group(1)) for p in (root / "ciclos").glob("*") if (m := re.match(r"(\d{3})-", p.name))]
+    meta = f"{(max(nums) + 1) if nums else 1:03d}-{a.nombre}"
+    rama = f"ciclico/{meta}"
+    git(root, "switch", "-c", rama)
+    d = root / "ciclos" / meta
+    d.mkdir(parents=True)
+    texto_meta = " ".join(a.meta).strip()
+    for nombre in ("contrato.md", "guardia.json", "bitacora.md", "descartados.md"):
+        t = (FORMATOS / nombre).read_text(encoding="utf-8")
+        t = t.replace("{{META}}", meta).replace("{{FECHA}}", hoy()).replace("{{RAMA}}", rama)
+        t = t.replace("{{PEDIDO}}", texto_meta.replace("\n", " ").replace('"', "'"))
+        (d / nombre).write_text(t, encoding="utf-8")
+    (root / ".ocultas" / meta).mkdir(parents=True, exist_ok=True)
+    estado = {"metodo": VERSION, "meta": meta, "pedido": texto_meta, "rama": rama, "rama_origen": origen,
+              "origen_sha": git(root, "rev-parse", "HEAD"), "fase": "contrato", "resultado": None, "base": None,
+              "ciclo": 0, "marcador_vigente": None, "puntaje_vigente": None, "hallazgos_vigentes": None,
+              "ultimo_integrado": None, "historial": [], "menores": [], "copias_vistas": [], "abierto": hoy()}
+    guardar(d, estado)
+    print(json.dumps({"meta": meta, "rama": rama, "carpeta": f"ciclos/{meta}/", "ocultas": f".ocultas/{meta}/",
+                      "rama_origen": origen}, ensure_ascii=False))
+
+
+def cmd_congelar(a) -> None:
+    root, d, estado, guardia = cargar()
+    exigir_fase(estado, "contrato")
+    meta = d.name
+    errs = errores_guardia(guardia) + errores_contrato((d / "contrato.md").read_text(encoding="utf-8"))
+    if errs:
+        raise Parado("el contrato no se puede congelar: " + "; ".join(errs))
+    reglas = vedados(guardia, meta)
+    for p in reglas["congelados"]:
+        if not (root / rel(p).rstrip("/")).exists():
+            raise Parado(f"lo congelado no existe: {p}")
+    if any(m["tipo"] == "oculta" for m in guardia["medicion"]):
+        if not any((root / ".ocultas" / meta).rglob("*")):
+            raise Parado(f"hay criterios ocultos pero .ocultas/{meta}/ está vacía")
+    excluir(root, [f"/{rel(e).rstrip('/')}" for e in guardia.get("enlazar") or []])
+    cambios = [rel(l[3:].split(" -> ")[-1].strip('"')) for l in git(root, "status", "--porcelain",
+                                                                         "--untracked-files=all").splitlines()]
+    permitidos = list(guardia["congelados"]) + [f"ciclos/{meta}/"]
+    ajenos = [c for c in cambios if not coincide(c, permitidos)]
+    if ajenos:
+        raise Parado("en el contrato solo se escriben las pruebas congeladas y ciclos/<meta>/; también cambió: "
+                     + ", ".join(ajenos[:10]))
+    fd, idx = tempfile.mkstemp(prefix="ciclico-idx-")
+    os.close(fd)
+    os.unlink(idx)
+    env = dict(os.environ, GIT_INDEX_FILE=idx)
+    try:
+        git(root, "read-tree", "HEAD", env=env)
+        git(root, "add", "-A", env=env)
+        arbol = git(root, "write-tree", env=env)
+    finally:
+        if os.path.exists(idx):
+            os.unlink(idx)
+    previo = commit_de(root, arbol, git(root, "rev-parse", "HEAD"), "medición de la base")
+    destino = d / "candidatos" / "c0-h0"
+    criterios = medir_commit(root, d, {"base": None}, guardia, previo, destino)
+    desvios = []
+    for m in guardia["medicion"]:
+        c = criterios[m["id"]]
+        esperado = m["al_congelar"] == "pasa"
+        if c["pasa"] != esperado:
+            pista = ""
+            if m["tipo"] in ("regresion", "caracterizacion") and not c["pasa"]:
+                pista = " (lo que ya funcionaba falla en la base: ¿dependencia rota? → investigador)"
+            if m["tipo"] in ("aceptacion", "oculta") and c["pasa"]:
+                pista = " (una prueba de algo que aún no existe no puede pasar: no prueba nada)"
+            desvios.append(f"{m['id']} · {m['nombre']}: se esperaba «{m['al_congelar']}» y dio "
+                           f"«{'pasa' if c['pasa'] else 'falla'}»{pista}")
+    pasa = sum(1 for c in criterios.values() if c["pasa"])
+    escribir_json(destino / "marcador.json", {"id": "c0-h0", "arbol": arbol, "padre": None, "archivos": [],
+                                              "vedados": {}, "regresiones": [], "criterios": criterios,
+                                              "pasa": pasa, "total": len(criterios), "diff": ""})
+    if desvios:
+        raise Parado("la base no da lo esperado; no se congela: " + " | ".join(desvios)
+                     + f" (detalle en ciclos/{meta}/candidatos/c0-h0/)")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", f"Congela el contrato del ciclo {meta}")
+    estado.update({"base": git(root, "rev-parse", "HEAD"), "fase": "ciclos", "ciclo": 0,
+                   "marcador_vigente": {k: c["pasa"] for k, c in criterios.items()},
+                   "puntaje_vigente": puntaje(pasa, DESCONOCIDO, DESCONOCIDO)})
+    guardar(d, estado)
+    git(root, "add", "-A", "--", f"ciclos/{meta}")
+    git(root, "commit", "-q", "-m", f"Abre los ciclos de {meta}")
+    print(f"Congelado: base {estado['base'][:9]} · {pasa}/{len(criterios)} criterios pasan en la base, como se "
+          f"esperaba · intensidad {guardia['intensidad']} · hasta {guardia['presupuesto']['ciclos_max']} ciclos")
+
+
+def cmd_enlazar(a) -> None:
+    root, d, estado, guardia = cargar()
+    copia = copia_valida(root, a.copia)
+    hechos = []
+    for e in guardia.get("enlazar") or []:
+        src, dst = root / e, copia / e
+        if src.exists() and not dst.exists():
+            os.symlink(src, dst, target_is_directory=src.is_dir())
+            hechos.append(e)
+    print("Enlazado: " + (", ".join(hechos) if hechos else "nada que enlazar"))
+
+
+def cmd_medir(a) -> None:
+    root, d, estado, guardia = cargar()
+    exigir_fase(estado, "ciclos")
+    if not ID_CANDIDATO.match(a.id):
+        raise Parado("el id es cN-hK, p. ej. c2-h1")
+    copia = copia_valida(root, a.copia)
+    arbol, padre = arbol_de(copia)
+    cabeza = git(root, "rev-parse", estado["rama"])
+    if padre != cabeza:
+        raise Parado(f"la copia nació de {padre[:9]} y la rama está en {cabeza[:9]}: se mide solo lo que nace "
+                     "de la cabeza del ciclo")
+    sha = commit_de(root, arbol, padre, f"candidato {a.id}")
+    nombres = [n for n in git(root, "diff", "--name-only", padre, sha).splitlines() if n]
+    malos = toca(nombres, vedados(guardia, d.name))
+    destino = d / "candidatos" / a.id
+    criterios = medir_commit(root, d, estado, guardia, sha, destino)
+    vig = estado.get("marcador_vigente") or {}
+    regresiones = [k for k, c in criterios.items() if vig.get(k) and not c["pasa"]]
+    diff = git(root, "diff", padre, sha)
+    (destino / "diff.patch").write_text(diff + ("\n" if diff else ""), encoding="utf-8")
+    stat = git(root, "diff", "--shortstat", padre, sha).strip()
+    pasa = sum(1 for c in criterios.values() if c["pasa"])
+    escribir_json(destino / "marcador.json", {"id": a.id, "arbol": arbol, "padre": padre, "copia": str(copia),
+                                              "archivos": nombres, "vedados": malos, "regresiones": regresiones,
+                                              "criterios": criterios, "pasa": pasa, "total": len(criterios),
+                                              "diff": stat})
+    if str(copia) not in estado["copias_vistas"]:
+        estado["copias_vistas"].append(str(copia))
+        guardar(d, estado)
+    print(f"{a.id}: {pasa}/{len(criterios)} criterios · regresiones: {', '.join(regresiones) or 'ninguna'} · "
+          f"vedados: {sum(len(v) for v in malos.values()) or 'ninguno'} · {stat or 'sin cambios'}")
+
+
+def cmd_ranking(a) -> None:
+    root, d, estado, guardia = cargar()
+    filas = []
+    for f in sorted((d / "candidatos").glob(f"c{a.n}-h*/marcador.json")):
+        m = leer_json(f)
+        lineas = sum(int(x) for x in re.findall(r"(\d+) (?:insertion|deletion)", m.get("diff") or ""))
+        filas.append(((not m["vedados"], not m["regresiones"], m["pasa"], -lineas), m, lineas))
+    if not filas:
+        raise Parado(f"no hay candidatos medidos del ciclo {a.n}")
+    filas.sort(key=lambda x: x[0], reverse=True)
+    for i, (_, m, lineas) in enumerate(filas, 1):
+        apto = "apto" if not m["vedados"] and not m["regresiones"] else "NO APTO"
+        print(f"{i}. {m['id']} · {m['pasa']}/{m['total']} · {apto} · regresiones: "
+              f"{', '.join(m['regresiones']) or '—'} · vedados: {json.dumps(m['vedados'], ensure_ascii=False)} · "
+              f"{lineas} líneas")
+
+
+def cmd_integrar(a) -> None:
+    root, d, estado, guardia = cargar()
+    exigir_fase(estado, "ciclos")
+    m_id = ID_CANDIDATO.match(a.id)
+    if not m_id:
+        raise Parado("el id es cN-hK")
+    n = int(m_id.group(1))
+    copia = copia_valida(root, a.copia)
+    fm = d / "candidatos" / a.id / "marcador.json"
+    fv = d / "veredictos" / f"c{n}.json"
+    if not fm.exists():
+        raise Parado(f"{a.id} no está medido (ciclo.py medir)")
+    if not fv.exists():
+        raise Parado(f"no hay veredicto del ciclo {n}: integra solo lo que elige el juez")
+    marcador, veredicto = leer_json(fm), leer_json(fv)
+    errs = errores_veredicto(veredicto, n)
+    if errs:
+        raise Parado("el veredicto no es válido: " + "; ".join(errs))
+    if veredicto.get("ganador") != a.id:
+        raise Parado(f"el juez eligió {veredicto.get('ganador')}, no {a.id}")
+    if marcador["vedados"] or marcador["regresiones"]:
+        raise Parado(f"{a.id} toca lo vedado o rompe lo que pasaba: {marcador['vedados']} {marcador['regresiones']}")
+    arbol, padre = arbol_de(copia)
+    if arbol != marcador["arbol"]:
+        raise Parado("la copia cambió después de medirla: se integra solo lo medido (vuelve a medir)")
+    if padre != git(root, "rev-parse", "HEAD") or git(root, "branch", "--show-current") != estado["rama"]:
+        raise Parado(f"la rama {estado['rama']} se movió desde que nació la copia")
+    hs = hallazgos_de(veredicto, a.id)
+    nuevo = puntaje(marcador["pasa"], cuenta(hs, "bloqueante"), cuenta(hs, "mayor"))
+    if cuenta(hs, "bloqueante") and marcador["pasa"] <= (estado["puntaje_vigente"] or [0])[0]:
+        raise Parado(f"{a.id} trae bloqueantes y no pasa más criterios que lo vigente")
+    if nuevo <= estado["puntaje_vigente"]:
+        raise Parado(f"{a.id} no mejora lo vigente: {nuevo} frente a {estado['puntaje_vigente']} "
+                     "(criterios que pasan, −bloqueantes, −mayores)")
+    titulo = a.titulo.strip().replace("\n", " ")[:72]
+    sha = commit_de(root, arbol, padre, f"Ciclo {n} · {a.id}: {titulo}")
+    git(root, "merge", "--ff-only", "-q", sha)
+    estado.update({"marcador_vigente": {k: c["pasa"] for k, c in marcador["criterios"].items()},
+                   "puntaje_vigente": nuevo, "ultimo_integrado": n,
+                   "hallazgos_vigentes": [{k: h[k] for k in ("firma", "gravedad", "resumen")} for h in hs
+                                          if h["gravedad"] != "menor"]})
+    guardar(d, estado)
+    borrar_copia(root, copia)
+    print(f"Integrado: {a.id} como {sha[:9]} · {marcador['pasa']}/{marcador['total']} · puntaje {nuevo}")
+
+
+def cmd_descartar(a) -> None:
+    root, d, estado, guardia = cargar()
+    m_id = ID_CANDIDATO.match(a.id)
+    if not m_id:
+        raise Parado("el id es cN-hK")
+    n = int(m_id.group(1))
+    copia = copia_valida(root, a.copia)
+    arbol, padre = arbol_de(copia)
+    sha = commit_de(root, arbol, padre, f"descartado {a.id}")
+    diff = git(root, "diff", padre, sha)
+    if diff:
+        (d / "intentos").mkdir(exist_ok=True)
+        (d / "intentos" / f"{a.id}.patch").write_text(diff + "\n", encoding="utf-8")
+    fv = d / "veredictos" / f"c{n}.json"
+    nota = {}
+    if fv.exists():
+        nota = next((x for x in leer_json(fv).get("descartes") or [] if x.get("candidato") == a.id), {})
+    titulo = titulos_hipotesis(d, n).get(a.id.split("-")[1], "sin título")
+    with (d / "descartados.md").open("a", encoding="utf-8") as h:
+        h.write(f"- **{a.id} · {titulo}** · {hoy()} · por qué: {nota.get('por_que', 'sin motivo registrado')} · "
+                f"lección: {nota.get('leccion', 'sin lección registrada')}"
+                f"{f' · intento: intentos/{a.id}.patch' if diff else ''}\n")
+    borrar_copia(root, copia)
+    print(f"Descartado: {a.id} · {'patch guardado' if diff else 'sin cambios'}")
+
+
+def cmd_registrar(a) -> None:
+    root, d, estado, guardia = cargar()
+    exigir_fase(estado, "ciclos")
+    n = a.n
+    fv = d / "veredictos" / f"c{n}.json"
+    if not fv.exists():
+        raise Parado(f"falta veredictos/c{n}.json")
+    v = leer_json(fv)
+    errs = errores_veredicto(v, n)
+    if errs:
+        raise Parado("el veredicto no es válido: " + "; ".join(errs))
+    if any(h["ciclo"] == n for h in estado["historial"]):
+        raise Parado(f"el ciclo {n} ya está registrado")
+    if n != estado["ciclo"] + (0 if n == 0 else 1):
+        raise Parado(f"toca registrar el ciclo {estado['ciclo'] + 1}, no el {n}")
+    mejoro = False
+    if n == 0:
+        hs = hallazgos_de(v, "c0-h0")
+        estado["hallazgos_vigentes"] = [{k: h[k] for k in ("firma", "gravedad", "resumen")} for h in hs
+                                        if h["gravedad"] != "menor"]
+        estado["puntaje_vigente"] = puntaje(estado["puntaje_vigente"][0], cuenta(hs, "bloqueante"),
+                                            cuenta(hs, "mayor"))
+    elif v.get("ganador"):
+        if estado.get("ultimo_integrado") != n:
+            raise Parado(f"el juez eligió {v['ganador']} y no está integrado (ciclo.py integrar)")
+        mejoro = True
+    pendientes = []
+    for f in (d / "candidatos").glob(f"c{n}-h*/marcador.json") if n else []:
+        c = leer_json(f).get("copia") or ""
+        if c and Path(c).exists() and es_copia(root, Path(c)):
+            pendientes.append(f.parent.name)
+    if pendientes:
+        raise Parado("quedan copias sin descartar: " + ", ".join(pendientes))
+    abiertas = [h["firma"] for h in estado.get("hallazgos_vigentes") or []]
+    menores = [{"ciclo": n, "candidato": h["candidato"], "firma": h["firma"], "resumen": h["resumen"]}
+               for h in v.get("hallazgos") or [] if h["gravedad"] == "menor"
+               and h["candidato"] == (v.get("ganador") or "c0-h0")]
+    estado["menores"].extend(menores)
+    estado["historial"].append({"ciclo": n, "ganador": v.get("ganador"), "mejoro": mejoro,
+                                "firmas_abiertas": abiertas, "recomendacion": v["recomendacion"],
+                                "motivo": v.get("motivo", ""), "fecha": hoy()})
+    estado["ciclo"] = n
+    guardar(d, estado)
+    titulos = titulos_hipotesis(d, n)
+    filas = []
+    for f in sorted((d / "candidatos").glob(f"c{n}-h*/marcador.json")):
+        m = leer_json(f)
+        hk = m["id"].split("-")[1]
+        dec = "integrado" if m["id"] == v.get("ganador") else "descartado"
+        filas.append(f"| {m['id']} | {titulos.get(hk, '—')} | {m['pasa']}/{m['total']} | "
+                     f"{'sí' if m['vedados'] else 'no'} | {', '.join(m['regresiones']) or '—'} | {dec} |")
+    hs_todos = v.get("hallazgos") or []
+    with (d / "bitacora.md").open("a", encoding="utf-8") as h:
+        h.write(f"\n## Ciclo {n} · {hoy()} · {'mejora integrada' if mejoro else ('diagnóstico de la base' if n == 0 else 'sin avance')}\n\n")
+        if filas:
+            h.write("| Candidato | Hipótesis | Criterios | Toca lo vedado | Regresiones | Decisión |\n"
+                    "| --- | --- | --- | --- | --- | --- |\n" + "\n".join(filas) + "\n\n")
+        h.write(f"- Hallazgos: {cuenta(hs_todos, 'bloqueante')} bloqueantes · {cuenta(hs_todos, 'mayor')} mayores · "
+                f"{cuenta(hs_todos, 'menor')} menores (detalle en veredictos/c{n}.md)\n")
+        h.write(f"- Abiertos tras el ciclo: {', '.join(abiertas) or 'ninguno'}\n")
+        h.write(f"- Recomendación del juez: {v['recomendacion']} · {v.get('motivo', '')}\n")
+        for x in v.get("descartes") or []:
+            h.write(f"- Lección de {x.get('candidato')}: {x.get('leccion', '—')}\n")
+    git(root, "add", "-A", "--", f"ciclos/{d.name}")
+    git(root, "commit", "-q", "-m", f"Registra el ciclo {n} de {d.name}")
+    print(f"Registrado: ciclo {n} · {'mejoró' if mejoro else 'no mejoró'} · abiertos: {len(abiertas)} · "
+          f"recomendación {v['recomendacion']}")
+
+
+def decidir(estado: dict, guardia: dict) -> dict:
+    """Las reglas de parada, en orden. Puras: las prueban test_ciclo.py."""
+    hist = estado.get("historial") or []
+    ciclos = [h for h in hist if h["ciclo"] > 0]
+    p = guardia.get("presupuesto") or {}
+    vig = estado.get("marcador_vigente") or {}
+    abiertas = estado.get("hallazgos_vigentes")
+    siguiente = (ciclos[-1]["ciclo"] + 1) if ciclos else 1
+    if hist and hist[-1]["recomendacion"] == "escalar":
+        return {"decision": "escalar", "motivo": hist[-1].get("motivo") or "el juez pide escalar"}
+    if hist and vig and all(vig.values()) and abiertas == []:
+        return {"decision": "suficiente", "motivo": "todos los criterios pasan y no quedan bloqueantes ni mayores"}
+    if len(ciclos) >= p.get("ciclos_max", 6):
+        return {"decision": "agotado", "motivo": f"se usaron los {len(ciclos)} ciclos del presupuesto"}
+    r = p.get("repeticion_max", 2)
+    if len(ciclos) >= r:
+        persistentes = set(ciclos[-1]["firmas_abiertas"])
+        for h in ciclos[-r:]:
+            persistentes &= set(h["firmas_abiertas"])
+        if persistentes:
+            return {"decision": "estancado", "motivo": f"siguen abiertos tras {r} ciclos: "
+                                                       + ", ".join(sorted(persistentes))}
+    s = p.get("sin_mejora_max", 2)
+    if len(ciclos) >= s and not any(h["mejoro"] for h in ciclos[-s:]):
+        return {"decision": "estancado", "motivo": f"{s} ciclos seguidos sin mejora integrada"}
+    return {"decision": "seguir", "ciclo": siguiente,
+            "motivo": f"abiertos: {', '.join(h['firma'] for h in abiertas or []) or 'sin diagnóstico'} · "
+                      f"criterios que fallan: {', '.join(k for k, ok in vig.items() if not ok) or 'ninguno'}"}
+
+
+def cmd_siguiente(a) -> None:
+    root, d, estado, guardia = cargar()
+    exigir_fase(estado, "ciclos")
+    print(json.dumps(decidir(estado, guardia), ensure_ascii=False))
+
+
+def cmd_cerrar(a) -> None:
+    root, d, estado, guardia = cargar()
+    exigir_fase(estado, "contrato", "ciclos")
+    if a.resultado not in RESULTADOS:
+        raise Parado(f"el resultado es uno de {', '.join(RESULTADOS)}")
+    if a.resultado == "suficiente" and (estado["fase"] != "ciclos"
+                                        or decidir(estado, guardia)["decision"] != "suficiente"):
+        raise Parado("«suficiente» solo cuando las reglas lo dicen (ciclo.py siguiente)")
+    if a.resultado in ("bloqueado",) and not any((d / "bloqueos").glob("*.md")):
+        raise Parado("un bloqueo se cierra con su confirmación en bloqueos/ (agente investigador)")
+    ocultas = root / ".ocultas" / d.name
+    if ocultas.is_dir():
+        dst = d / "ocultas"
+        shutil.copytree(ocultas, dst, dirs_exist_ok=True)
+        shutil.rmtree(ocultas)
+    for c in estado.get("copias_vistas") or []:
+        if Path(c).exists() and es_copia(root, Path(c)):
+            borrar_copia(root, Path(c))
+    estado.update({"fase": "entrega", "resultado": a.resultado, "cerrado_con": a.motivo or ""})
+    guardar(d, estado)
+    print(f"En entrega: {d.name} · {a.resultado}. Falta entrega.md (agente relator) y ciclo.py terminar.")
+
+
+def cmd_terminar(a) -> None:
+    root, d, estado, guardia = cargar()
+    exigir_fase(estado, "entrega")
+    f = d / "entrega.md"
+    if not f.exists():
+        raise Parado("falta entrega.md")
+    texto = f.read_text(encoding="utf-8")
+    faltan = [s for s in SECCIONES_ENTREGA if s not in texto]
+    if faltan or "PENDIENTE" in texto:
+        raise Parado("entrega.md incompleta: " + ", ".join(faltan or ["quedan marcas PENDIENTE"]))
+    estado["fase"] = "cerrado"
+    estado["cerrado"] = hoy()
+    guardar(d, estado)
+    rutas = [f"ciclos/{d.name}"] + (["docs/BACKLOG.md"] if (root / "docs" / "BACKLOG.md").exists() else [])
+    git(root, "add", "-A", "--", *rutas)
+    git(root, "commit", "-q", "-m", f"Cierra el ciclo {d.name}: {estado['resultado']}")
+    print(f"Cerrado: {d.name} · {estado['resultado']} · rama {estado['rama']} sin tocar {estado['rama_origen']}.\n"
+          f"Para integrarlo (lo decide el autor): git switch {estado['rama_origen']} && "
+          f"git merge --no-ff {estado['rama']}")
+
+
+def cmd_estado(a) -> None:
+    root = raiz_principal()
+    d, estado = abierta(root)
+    if d is None:
+        ultimos = list(metas(root))
+        print(json.dumps({"abierto": None, "cerrados": [x.name for x, _ in ultimos]}, ensure_ascii=False))
+        return
+    corto = {k: estado.get(k) for k in ("meta", "fase", "resultado", "rama", "rama_origen", "ciclo",
+                                        "puntaje_vigente", "hallazgos_vigentes", "ultimo_integrado")}
+    g = d / "guardia.json"
+    if g.exists():
+        gd = leer_json(g)
+        corto["intensidad"] = gd.get("intensidad")
+        corto["ejecutores_criticos"] = INTENSIDADES.get(gd.get("intensidad"))
+    corto["siguiente"] = decidir(estado, leer_json(g)) if estado["fase"] == "ciclos" and g.exists() else None
+    print(json.dumps(corto, ensure_ascii=False))
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="ciclo.py", description="Operaciones deterministas de metodo-ciclico.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("nuevo")
+    s.add_argument("nombre")
+    s.add_argument("meta", nargs="+")
+    sub.add_parser("congelar")
+    s = sub.add_parser("enlazar")
+    s.add_argument("copia")
+    s = sub.add_parser("medir")
+    s.add_argument("copia")
+    s.add_argument("id")
+    s = sub.add_parser("ranking")
+    s.add_argument("n", type=int)
+    s = sub.add_parser("integrar")
+    s.add_argument("copia")
+    s.add_argument("id")
+    s.add_argument("titulo")
+    s = sub.add_parser("descartar")
+    s.add_argument("copia")
+    s.add_argument("id")
+    s = sub.add_parser("registrar")
+    s.add_argument("n", type=int)
+    sub.add_parser("siguiente")
+    s = sub.add_parser("cerrar")
+    s.add_argument("resultado")
+    s.add_argument("motivo", nargs="?", default="")
+    sub.add_parser("terminar")
+    sub.add_parser("estado")
+    a = ap.parse_args(argv)
+    try:
+        globals()["cmd_" + a.cmd](a)
+    except Parado as e:
+        print(f"Parado: {e}")
+        return 3
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

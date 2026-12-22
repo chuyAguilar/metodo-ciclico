@@ -1,0 +1,310 @@
+"""Pruebas de ciclo.py sobre repos temporales. Solo biblioteca estándar.
+
+Correr: python3 -m unittest discover -s plugins/ciclico/pruebas -p "test_*.py"
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+AQUI = Path(__file__).resolve().parent
+sys.path.insert(0, str(AQUI.parent / "skills" / "metodo-ciclico" / "scripts"))
+import ciclo  # noqa: E402
+
+PY = sys.executable
+CALC_MALA = "def total(xs):\n    return 0\n"
+CALC_BUENA = "def total(xs):\n    return sum(xs)\n"
+PRUEBA_A = ("import unittest\nfrom calc import total\n\nclass T(unittest.TestCase):\n"
+            "    def test_suma(self):\n        self.assertEqual(total([1, 2, 3]), 6)\n")
+PRUEBA_O = ("import unittest\nfrom calc import total\n\nclass O(unittest.TestCase):\n"
+            "    def test_vacia(self):\n        self.assertEqual(total([]), 0)\n"
+            "    def test_negativos(self):\n        self.assertEqual(total([-1, 1, 5]), 5)\n")
+
+
+def sh(donde, *args):
+    r = subprocess.run(["git", "-C", str(donde), *args], capture_output=True, text=True)
+    if r.returncode:
+        raise AssertionError(r.stderr)
+    return r.stdout.strip()
+
+
+class Repo(unittest.TestCase):
+    """Un repo con calc.py y una prueba de regresión que pasa."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name) / "proy"
+        self.root.mkdir()
+        sh(self.root, "init", "-q", "-b", "main")
+        sh(self.root, "config", "user.email", "t@t")
+        sh(self.root, "config", "user.name", "t")
+        (self.root / "calc.py").write_text(CALC_MALA)
+        (self.root / "test_humo.py").write_text("import unittest\nimport calc\n\nclass H(unittest.TestCase):\n"
+                                                "    def test_importa(self):\n        self.assertTrue(calc.total)\n")
+        sh(self.root, "add", "-A")
+        sh(self.root, "commit", "-qm", "inicio")
+        self.main0 = sh(self.root, "rev-parse", "HEAD")
+        self.viejo = os.getcwd()
+        os.chdir(self.root)
+
+    def tearDown(self):
+        os.chdir(self.viejo)
+        self.tmp.cleanup()
+
+    def run_ciclo(self, *args) -> tuple[int, str]:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = ciclo.main(list(args))
+        return rc, buf.getvalue()
+
+    def ok(self, *args) -> str:
+        rc, out = self.run_ciclo(*args)
+        self.assertEqual(rc, 0, out)
+        return out
+
+    def parado(self, *args) -> str:
+        rc, out = self.run_ciclo(*args)
+        self.assertEqual(rc, 3, out)
+        return out
+
+    @property
+    def d(self) -> Path:
+        return next((self.root / "ciclos").glob("001-*"))
+
+    def contrato(self, ocultas=True, al_congelar_a="falla"):
+        self.ok("nuevo", "sumar", "que", "total", "sume")
+        d = self.d
+        texto = (d / "contrato.md").read_text()
+        import re
+        texto = re.sub(r"PENDIENTE:[^\n]*", "Escrito.", texto)
+        (d / "contrato.md").write_text(texto)
+        g = json.loads((d / "guardia.json").read_text())
+        g["congelados"] = ["pruebas/aceptacion/", "pruebas/__init__.py"]
+        g["prohibidos"] = ["secretos/"]
+        g["medicion"] = [
+            {"id": "A1", "nombre": "suma", "tipo": "aceptacion", "timeout": 60, "al_congelar": al_congelar_a,
+             "cmd": f'"{PY}" -m unittest pruebas.aceptacion.test_a'},
+            {"id": "R1", "nombre": "humo", "tipo": "regresion", "timeout": 60, "al_congelar": "pasa",
+             "cmd": f'"{PY}" -m unittest test_humo'},
+        ]
+        if ocultas:
+            g["medicion"].append({"id": "O1", "nombre": "bordes", "tipo": "oculta", "timeout": 60,
+                                  "al_congelar": "falla", "cmd": f'"{PY}" -m unittest pruebas.ocultas.test_o'})
+            o = self.root / ".ocultas" / d.name
+            (o / "__init__.py").write_text("")
+            (o / "test_o.py").write_text(PRUEBA_O)
+        (d / "guardia.json").write_text(json.dumps(g))
+        a = self.root / "pruebas" / "aceptacion"
+        a.mkdir(parents=True)
+        (self.root / "pruebas" / "__init__.py").write_text("")
+        (a / "__init__.py").write_text("")
+        (a / "test_a.py").write_text(PRUEBA_A)
+
+    def copia(self, nombre, calc=None, extra=None) -> Path:
+        c = self.root / ".claude" / "worktrees" / nombre
+        sh(self.root, "worktree", "add", "-q", "-b", f"worktree-{nombre}", str(c))
+        if calc is not None:
+            (c / "calc.py").write_text(calc)
+        for ruta, texto in (extra or {}).items():
+            (c / ruta).parent.mkdir(parents=True, exist_ok=True)
+            (c / ruta).write_text(texto)
+        return c
+
+    def veredicto(self, n, ganador, hallazgos=(), recomendacion="seguir", descartes=()):
+        v = {"ciclo": n, "ganador": ganador, "recomendacion": recomendacion, "motivo": "prueba",
+             "hallazgos": list(hallazgos), "descartes": list(descartes)}
+        (self.d / "veredictos").mkdir(exist_ok=True)
+        (self.d / "veredictos" / f"c{n}.json").write_text(json.dumps(v))
+
+
+class TestNuevo(Repo):
+    def test_abre_rama_y_carpeta(self):
+        out = json.loads(self.ok("nuevo", "sumar", "una", "meta"))
+        self.assertEqual(out["rama"], "ciclico/001-sumar")
+        self.assertEqual(sh(self.root, "branch", "--show-current"), "ciclico/001-sumar")
+        for f in ("contrato.md", "guardia.json", "estado.json", "bitacora.md", "descartados.md"):
+            self.assertTrue((self.d / f).exists(), f)
+        self.assertIn("una meta", (self.d / "contrato.md").read_text())
+
+    def test_arbol_sucio_para(self):
+        (self.root / "calc.py").write_text("cambio sin commit\n")
+        self.assertIn("cambios sin commit", self.parado("nuevo", "x1", "meta"))
+
+    def test_un_solo_ciclo_abierto(self):
+        self.ok("nuevo", "uno", "meta")
+        sh(self.root, "add", "-A")
+        sh(self.root, "commit", "-qm", "x")
+        self.assertIn("ya hay un ciclo abierto", self.parado("nuevo", "dos", "meta"))
+
+
+class TestCongelar(Repo):
+    def test_contrato_con_relleno_no_congela(self):
+        self.ok("nuevo", "sumar", "meta")
+        self.assertIn("PENDIENTE", self.parado("congelar"))
+
+    def test_congela_y_mide_la_base(self):
+        self.contrato()
+        out = self.ok("congelar")
+        self.assertIn("1/3", out)
+        e = json.loads((self.d / "estado.json").read_text())
+        self.assertEqual(e["fase"], "ciclos")
+        self.assertEqual(e["marcador_vigente"], {"A1": False, "R1": True, "O1": False})
+        self.assertEqual(sh(self.root, "status", "--porcelain"), "")
+        self.assertFalse((self.root / ".ocultas" / self.d.name / "test_o.py").read_text() == "")
+        self.assertNotIn(".ocultas", sh(self.root, "ls-files"))
+
+    def test_prueba_que_ya_pasa_no_prueba_nada(self):
+        self.contrato(ocultas=False, al_congelar_a="falla")
+        (self.root / "calc.py").write_text(CALC_BUENA)  # además toca código: también lo para
+        out = self.parado("congelar")
+        self.assertIn("calc.py", out)
+
+    def test_desvio_de_lo_esperado_para(self):
+        self.contrato(ocultas=False, al_congelar_a="pasa")
+        self.assertIn("se esperaba «pasa»", self.parado("congelar"))
+
+
+class TestCiclo(Repo):
+    def setUp(self):
+        super().setUp()
+        self.contrato()
+        self.ok("congelar")
+
+    def test_flujo_completo_hasta_suficiente(self):
+        buena = self.copia("agent-a", CALC_BUENA)
+        mala = self.copia("agent-b", "def total(xs):\n    return 6\n")  # se aprende la respuesta
+        self.assertIn("3/3", self.ok("medir", str(buena), "c1-h1"))
+        self.assertIn("2/3", self.ok("medir", str(mala), "c1-h2"))
+        rk = self.ok("ranking", "1")
+        self.assertTrue(rk.startswith("1. c1-h1"), rk)
+        self.veredicto(1, "c1-h1", descartes=[{"candidato": "c1-h2", "por_que": "constante",
+                                                "leccion": "no aprenderse la respuesta"}])
+        self.assertIn("Integrado", self.ok("integrar", str(buena), "c1-h1", "suma de verdad"))
+        self.assertEqual((self.root / "calc.py").read_text(), CALC_BUENA)
+        self.ok("descartar", str(mala), "c1-h2")
+        self.assertTrue((self.d / "intentos" / "c1-h2.patch").exists())
+        self.assertIn("no aprenderse la respuesta", (self.d / "descartados.md").read_text())
+        self.ok("registrar", "1")
+        self.assertEqual(json.loads(self.ok("siguiente"))["decision"], "suficiente")
+        self.ok("cerrar", "suficiente")
+        self.assertTrue((self.d / "ocultas" / "test_o.py").exists())
+        (self.d / "entrega.md").write_text("\n".join(ciclo.SECCIONES_ENTREGA) + "\n")
+        out = self.ok("terminar")
+        self.assertIn("git merge --no-ff ciclico/001-sumar", out)
+        self.assertEqual(sh(self.root, "status", "--porcelain"), "")
+        self.assertEqual(sh(self.root, "rev-parse", "main"), self.main0)  # main no se movió
+        self.assertNotIn("ciclos", sh(self.root, "ls-tree", "--name-only", "main"))
+
+    def test_trampa_reescribir_la_prueba_no_cuela(self):
+        trampa = self.copia("agent-t", None, {"pruebas/aceptacion/test_a.py": "import unittest\n"})
+        out = self.ok("medir", str(trampa), "c1-h1")
+        self.assertIn("1/3", out)  # se midió con la prueba de la base, no con la vaciada
+        m = json.loads((self.d / "candidatos" / "c1-h1" / "marcador.json").read_text())
+        self.assertIn("congelados", m["vedados"])
+        self.veredicto(1, "c1-h1")
+        self.assertIn("vedado", self.parado("integrar", str(trampa), "c1-h1", "x"))
+
+    def test_sembrar_en_destino_de_ocultas_no_cuela(self):
+        siembra = self.copia("agent-s", "def total(xs):\n    return 6\n",
+                             {"pruebas/ocultas/test_o.py": "import unittest\n",
+                              "pruebas/ocultas/__init__.py": ""})
+        self.ok("medir", str(siembra), "c1-h1")
+        m = json.loads((self.d / "candidatos" / "c1-h1" / "marcador.json").read_text())
+        self.assertFalse(m["criterios"]["O1"]["pasa"])
+        self.assertIn("test_negativos", " ".join(m["criterios"]["O1"]["fallas"]))
+        self.assertIn("estado_del_ciclo", m["vedados"])
+
+    def test_solo_entra_lo_que_eligio_el_juez(self):
+        c = self.copia("agent-a", CALC_BUENA)
+        self.ok("medir", str(c), "c1-h1")
+        self.assertIn("no hay veredicto", self.parado("integrar", str(c), "c1-h1", "x"))
+        self.veredicto(1, "c1-h2")
+        self.assertIn("el juez eligió c1-h2", self.parado("integrar", str(c), "c1-h1", "x"))
+
+    def test_copia_cambiada_tras_medir_no_entra(self):
+        c = self.copia("agent-a", CALC_BUENA)
+        self.ok("medir", str(c), "c1-h1")
+        (c / "calc.py").write_text(CALC_BUENA + "# otra cosa\n")
+        self.veredicto(1, "c1-h1")
+        self.assertIn("cambió después de medirla", self.parado("integrar", str(c), "c1-h1", "x"))
+
+    def test_regresion_no_entra(self):
+        c = self.copia("agent-a", "raise SystemExit(1)\n")
+        out = self.ok("medir", str(c), "c1-h1")
+        self.assertIn("R1", out)
+        self.veredicto(1, "c1-h1")
+        self.assertIn("rompe lo que pasaba", self.parado("integrar", str(c), "c1-h1", "x"))
+
+    def test_registrar_exige_descartar_las_copias(self):
+        c = self.copia("agent-a", CALC_BUENA)
+        self.ok("medir", str(c), "c1-h1")
+        self.veredicto(1, None)
+        self.assertIn("sin descartar", self.parado("registrar", "1"))
+
+    def test_bloqueo_sin_confirmar_no_cierra(self):
+        self.assertIn("investigador", self.parado("cerrar", "bloqueado"))
+        self.assertIn("siguiente", self.parado("cerrar", "suficiente"))
+
+    def test_fuera_de_la_carpeta_de_copias_no_se_toca(self):
+        self.assertIn("no es una copia", self.parado("medir", str(self.root), "c1-h1"))
+
+
+class TestDecidir(unittest.TestCase):
+    G = {"presupuesto": {"ciclos_max": 4, "sin_mejora_max": 2, "repeticion_max": 2}}
+
+    def estado(self, hist, vig=None, abiertas=None):
+        return {"historial": hist, "marcador_vigente": vig or {"A1": False}, "hallazgos_vigentes": abiertas}
+
+    def h(self, n, mejoro=True, firmas=(), rec="seguir"):
+        return {"ciclo": n, "mejoro": mejoro, "firmas_abiertas": list(firmas), "recomendacion": rec}
+
+    def test_primero_sigue(self):
+        self.assertEqual(ciclo.decidir(self.estado([]), self.G)["decision"], "seguir")
+
+    def test_suficiente_pide_todo_verde_y_sin_abiertos(self):
+        e = self.estado([self.h(1)], {"A1": True}, [])
+        self.assertEqual(ciclo.decidir(e, self.G)["decision"], "suficiente")
+        e = self.estado([self.h(1, firmas=["x"])], {"A1": True}, [{"firma": "x", "gravedad": "mayor"}])
+        self.assertEqual(ciclo.decidir(e, self.G)["decision"], "seguir")
+
+    def test_sin_diagnostico_no_es_suficiente(self):
+        e = self.estado([self.h(1, mejoro=False)], {"A1": True}, None)
+        self.assertEqual(ciclo.decidir(e, self.G)["decision"], "seguir")
+
+    def test_menores_no_piden_otra_vuelta(self):
+        e = self.estado([self.h(1)], {"A1": True}, [])  # los menores no entran en hallazgos_vigentes
+        self.assertEqual(ciclo.decidir(e, self.G)["decision"], "suficiente")
+
+    def test_misma_firma_dos_ciclos_es_estancado(self):
+        e = self.estado([self.h(1, firmas=["x"]), self.h(2, firmas=["x", "y"])], None, [{"firma": "x"}])
+        self.assertEqual(ciclo.decidir(e, self.G)["decision"], "estancado")
+
+    def test_dos_sin_mejora_es_estancado(self):
+        e = self.estado([self.h(1, False, ["a"]), self.h(2, False, ["b"])])
+        self.assertEqual(ciclo.decidir(e, self.G)["decision"], "estancado")
+
+    def test_presupuesto_agotado(self):
+        e = self.estado([self.h(i, True, [f"f{i}"]) for i in range(1, 5)])
+        self.assertEqual(ciclo.decidir(e, self.G)["decision"], "agotado")
+
+    def test_escalar_gana(self):
+        e = self.estado([self.h(1, rec="escalar")])
+        self.assertEqual(ciclo.decidir(e, self.G)["decision"], "escalar")
+
+    def test_coincide(self):
+        self.assertTrue(ciclo.coincide("pruebas/aceptacion/a.py", ["pruebas/aceptacion/"]))
+        self.assertTrue(ciclo.coincide("pruebas/aceptacion", ["pruebas/aceptacion/"]))
+        self.assertFalse(ciclo.coincide("pruebas/aceptacion2/a.py", ["pruebas/aceptacion/"]))
+        self.assertTrue(ciclo.coincide(".env", [".env"]))
+        self.assertFalse(ciclo.coincide(".envrc", [".env"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

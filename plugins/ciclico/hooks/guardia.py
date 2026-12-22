@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""El guardián de metodo-ciclico: hook PreToolUse del plugin. Solo biblioteca estándar.
+
+Actúa solo en un repo con un ciclo abierto (`ciclos/<meta>/estado.json` con fase distinta de «cerrado»); en
+cualquier otro caso no dice nada y la herramienta sigue. Sabe quién llama por `agent_type` («ciclico:ejecutor»…;
+sin él, es la sesión principal: el conductor) y dónde está por `cwd` (la copia de .claude/worktrees/ del subagente).
+
+Lo que niega, con el motivo en la respuesta:
+- Escribir (Edit, MultiEdit, Write, NotebookEdit) fuera de lo que su papel escribe (tabla ESCRIBE). El ejecutor
+  escribe solo dentro de su propia copia y nunca lo congelado, lo prohibido, lo fuera de alcance ni el estado del
+  ciclo. `estado.json` no lo escribe nadie con herramientas: solo `ciclo.py`. Un agente ajeno al método no escribe.
+- Leer (Read, Grep, Glob) lo prohibido y las pruebas ocultas (salvo `autor-pruebas` mientras las escribe).
+- En Bash: git que no sea de lectura (los commits, merges y resets los hace `ciclo.py`), subcomandos de `ciclo.py`
+  que no son del papel, nombrar lo prohibido, las ocultas o el estado, y escribir sobre lo congelado.
+- Lanzar `ciclico:ejecutor` sin `isolation: "worktree"`.
+
+Falla cerrado: con un ciclo abierto, cualquier error niega. Lo que no ve (y está en el BACKLOG del repo): lo que un
+programa escribe por dentro (`python guion.py`), rutas armadas en variables de shell y PowerShell en detalle.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "skills" / "metodo-ciclico" / "scripts"))
+import ciclo  # noqa: E402
+
+ESCRITURA = ("Edit", "MultiEdit", "Write", "NotebookEdit")
+LECTURA = ("Read", "Grep", "Glob", "NotebookRead")
+COMANDOS = ("Bash", "PowerShell")
+LANZAR = ("Agent", "Task")
+PAPELES = ("conductor", "analista", "autor-pruebas", "explorador", "estratega", "ejecutor", "verificador",
+           "critico-correccion", "critico-diseno", "critico-integridad", "juez", "investigador", "relator")
+GIT_LECTURA = {"status", "log", "diff", "show", "rev-parse", "ls-files", "ls-tree", "blame", "grep", "describe",
+               "shortlog", "cat-file", "merge-base", "rev-list", "name-rev", "for-each-ref", "help", "version"}
+CICLO_POR_PAPEL = {"conductor": None, "verificador": {"medir", "estado", "ranking"}, "ejecutor": {"enlazar", "estado"}}
+ESCRIBE_PROGRAMAS = re.compile(r"(^|[\s;&|(])(rm|mv|cp|touch|mkdir|rmdir|tee|truncate|ln|chmod|chown|install|dd|"
+                               r"remove-item|move-item|copy-item|new-item|set-content|add-content|out-file)\b", re.I)
+REDIRECCION = re.compile(r"(?<![0-9&])>>?(?!\s*&)(?!\s*/dev/null)")
+SED_I = re.compile(r"\b(sed|perl)\b[^|;&]*\s-i")
+
+
+def niega(motivo: str) -> None:
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                             "permissionDecisionReason": f"metodo-ciclico: {motivo}"}},
+                     ensure_ascii=False))
+
+
+def papel_de(payload: dict) -> str:
+    t = payload.get("agent_type")
+    if not t:
+        return "conductor"
+    nombre = str(t)
+    if nombre.startswith("ciclico:") and nombre.split(":", 1)[1] in PAPELES:
+        return nombre.split(":", 1)[1]
+    return "ajeno"
+
+
+def ruta_absoluta(p: str, cwd: Path) -> Path:
+    q = Path(p.replace("\\", "/")).expanduser()
+    return (q if q.is_absolute() else cwd / q).resolve()
+
+
+def relativa(a: Path, raiz: Path):
+    try:
+        return a.relative_to(raiz).as_posix()
+    except ValueError:
+        return None
+
+
+def copia_de(cwd: Path, root: Path):
+    """La copia de .claude/worktrees/ que contiene `cwd`, o None."""
+    base = (root / ".claude" / "worktrees").resolve()
+    r = relativa(cwd, base)
+    if not r or r == ".":
+        return None
+    return base / r.split("/")[0]
+
+
+def reglas(guardia: dict, meta: str) -> dict:
+    return ciclo.vedados(guardia, meta)
+
+
+def escribe(papel: str, meta: str, fase: str, guardia: dict) -> list:
+    """Lo que cada papel puede escribir, relativo a la raíz principal (el ejecutor va aparte)."""
+    b = f"ciclos/{meta}/"
+    if fase == "entrega":
+        return {"relator": [b + "entrega.md"], "conductor": ["docs/BACKLOG.md"]}.get(papel, [])
+    tabla = {
+        # el conductor no escribe hipótesis, críticas, veredictos ni marcadores: los escribe cada papel o ciclo.py
+        "conductor": [b + "contrato.md", b + "guardia.json", b + "notas/", "docs/BACKLOG.md"],
+        "explorador": [b + "mapa/"],
+        "estratega": [b + "hipotesis/"],
+        "verificador": [b + "candidatos/"],
+        "critico-correccion": [b + "criticas/"],
+        "critico-diseno": [b + "criticas/"],
+        "critico-integridad": [b + "criticas/"],
+        "juez": [b + "veredictos/"],
+        "investigador": [b + "bloqueos/"],
+    }
+    if fase == "contrato":
+        tabla["analista"] = [b + "contrato.md", b + "guardia.json", b + "mapa/"]
+        tabla["autor-pruebas"] = list(guardia.get("congelados") or []) + [f".ocultas/{meta}/"]
+    return tabla.get(papel, [])
+
+
+def decidir_escritura(papel, destino: Path, cwd: Path, root: Path, meta, fase, guardia) -> str | None:
+    r = reglas(guardia, meta)
+    if papel == "ejecutor":
+        if fase != "ciclos":
+            return "el ejecutor solo trabaja en la fase de ciclos"
+        copia = copia_de(cwd, root)
+        if copia is None:
+            return "el ejecutor escribe solo en su propia copia (lánzalo con isolation: \"worktree\")"
+        rr = relativa(destino, copia.resolve())
+        if rr is None:
+            return f"el ejecutor escribe solo dentro de su copia {copia.name}"
+        for clase in ("congelados", "prohibidos", "fuera_de_alcance", "estado_del_ciclo"):
+            if ciclo.coincide(rr, r[clase]):
+                return f"{rr} está en {clase.replace('_', ' ')} del contrato"
+        return None
+    rel = relativa(destino, root)
+    if rel is None:
+        return None if papel == "conductor" else "fuera del repo no escribe ningún papel del ciclo"
+    if ciclo.coincide(rel, [f"ciclos/{meta}/estado.json"]):
+        return "estado.json solo lo escribe ciclo.py"
+    if ciclo.coincide(rel, r["prohibidos"]):
+        return f"{rel} es prohibido en el contrato"
+    if fase != "contrato" and ciclo.coincide(rel, r["congelados"]):
+        return f"{rel} está congelado desde el commit base"
+    if papel == "ajeno":
+        return "durante un ciclo solo escriben los papeles del método (ciclico:*)"
+    if ciclo.coincide(rel, [".ocultas/"]) and not (papel == "autor-pruebas" and fase == "contrato"):
+        return "las pruebas ocultas solo las escribe autor-pruebas en el contrato"
+    if not ciclo.coincide(rel, escribe(papel, meta, fase, guardia)):
+        return f"{papel} no escribe {rel} en la fase {fase}"
+    return None
+
+
+def decidir_lectura(papel, rutas, cwd, root, meta, fase, guardia) -> str | None:
+    r = reglas(guardia, meta)
+    for p in rutas:
+        a = ruta_absoluta(p, cwd)
+        for raiz in filter(None, (root, copia_de(cwd, root))):
+            rel = relativa(a, raiz.resolve())
+            if rel is None:
+                continue
+            if ciclo.coincide(rel, r["prohibidos"]):
+                return f"{rel} es prohibido en el contrato: no se lee"
+            if ciclo.coincide(rel, [".ocultas/"]) and not (papel == "autor-pruebas" and fase == "contrato"):
+                return "las pruebas ocultas no se leen hasta la entrega"
+    return None
+
+
+def trozos(comando: str) -> list[str]:
+    return [t for t in re.split(r"\s*(?:&&|\|\||;|\||\n)\s*", comando) if t.strip()]
+
+
+def decidir_comando(papel, comando: str, cwd, root, meta, fase, guardia) -> str | None:
+    r = reglas(guardia, meta)
+    bajo = comando.replace("\\", "/")
+    for p in r["prohibidos"]:
+        if p and p.rstrip("/") in bajo:
+            return f"el comando nombra {p}, prohibido en el contrato"
+    if ".ocultas" in bajo and not (papel == "autor-pruebas" and fase == "contrato"):
+        return "el comando nombra las pruebas ocultas"
+    if re.search(r"estado\.json|guardia\.json", bajo) and not re.search(r"ciclo\.py", bajo):
+        return "estado.json y guardia.json se leen con Read y los cambia solo ciclo.py"
+    for t in trozos(bajo):
+        m = re.match(r"^\s*(?:\w+=\S+\s+)*git\s+(?:-C\s+\S+\s+|--no-optional-locks\s+|-c\s+\S+\s+)*(\S+)(.*)$", t)
+        if m:
+            verbo, resto = m.group(1), m.group(2)
+            if verbo == "branch" and not re.search(r"\s-(d|D|m|M|c|C|f)\b|--delete|--move|--copy|--force", resto):
+                continue
+            if verbo in ("worktree", "stash") and re.match(r"\s*list\b", resto):
+                continue
+            if verbo not in GIT_LECTURA:
+                return f"git {verbo}: en un ciclo git es de solo lectura; commits e integración los hace ciclo.py"
+        m = re.search(r"ciclo\.py[\"']?\s+([a-z]+)", t)
+        if m:
+            permitidos = CICLO_POR_PAPEL.get(papel, {"estado"})
+            if permitidos is not None and m.group(1) not in permitidos:
+                return f"ciclo.py {m.group(1)} no es del papel {papel}"
+    escribe_algo = bool(ESCRIBE_PROGRAMAS.search(bajo) or REDIRECCION.search(bajo) or SED_I.search(bajo))
+    if escribe_algo and fase != "contrato":
+        for p in r["congelados"]:
+            if p.rstrip("/") in bajo:
+                return f"el comando escribiría sobre {p}, congelado"
+    if escribe_algo and "ciclos/" in bajo and "ciclo.py" not in bajo:
+        return "en ciclos/ se escribe con la herramienta de cada papel o con ciclo.py, no desde la shell"
+    if escribe_algo and papel in ("analista", "verificador", "investigador", "ajeno"):
+        return f"{papel} no escribe archivos desde la shell"
+    if papel == "ejecutor":
+        copia = copia_de(cwd, root)
+        if copia is None:
+            return "el ejecutor trabaja solo dentro de su copia"
+        raiz = str(root)
+        for m in re.finditer(re.escape(raiz) + r"(/[^\s'\"]*)?", bajo):
+            ruta = m.group(0)
+            if not ruta.startswith(str(copia)):
+                return "el ejecutor no usa rutas del repo principal desde la shell (léelas con Read)"
+    return None
+
+
+def decidir_lanzamiento(papel, entrada: dict) -> str | None:
+    if papel != "conductor":
+        return "solo el conductor lanza agentes"
+    tipo = str(entrada.get("subagent_type") or "")
+    if tipo == "ciclico:ejecutor" and entrada.get("isolation") != "worktree":
+        return "ciclico:ejecutor se lanza siempre con isolation: \"worktree\""
+    return None
+
+
+def decidir(payload: dict) -> str | None:
+    """None = no hay nada que decir; un texto = se niega con ese motivo."""
+    cwd = Path(payload.get("cwd") or os.getcwd()).resolve()
+    proyecto = os.environ.get("CLAUDE_PROJECT_DIR")
+    if not (cwd / "ciclos").is_dir() and not (proyecto and (Path(proyecto) / "ciclos").is_dir()):
+        return None
+    try:
+        root = ciclo.raiz_principal(cwd)
+    except ciclo.Parado:
+        return None
+    try:
+        d, estado = ciclo.abierta(root)
+    except ciclo.Parado as e:
+        return str(e)
+    if d is None:
+        return None
+    meta, fase = d.name, estado.get("fase")
+    g = d / "guardia.json"
+    guardia = ciclo.leer_json(g) if g.exists() else {}
+    papel = papel_de(payload)
+    herramienta = payload.get("tool_name") or ""
+    entrada = payload.get("tool_input") or {}
+    if herramienta in ESCRITURA:
+        destino = entrada.get("file_path") or entrada.get("notebook_path") or entrada.get("path")
+        if not destino:
+            return "escritura sin ruta"
+        return decidir_escritura(papel, ruta_absoluta(destino, cwd), cwd, root, meta, fase, guardia)
+    if herramienta in LECTURA:
+        rutas = [entrada.get(k) for k in ("file_path", "path", "notebook_path") if entrada.get(k)]
+        patron = " ".join(str(entrada.get(k) or "") for k in ("pattern", "glob"))
+        if ".ocultas" in patron and not (papel == "autor-pruebas" and fase == "contrato"):
+            return "las pruebas ocultas no se leen hasta la entrega"
+        return decidir_lectura(papel, rutas, cwd, root, meta, fase, guardia)
+    if herramienta in COMANDOS:
+        return decidir_comando(papel, str(entrada.get("command") or ""), cwd, root, meta, fase, guardia)
+    if herramienta in LANZAR:
+        return decidir_lanzamiento(papel, entrada)
+    return None
+
+
+def main() -> int:
+    try:
+        payload = json.load(sys.stdin)
+    except ValueError:
+        niega("el guardián recibió una entrada ilegible")
+        return 0
+    try:
+        motivo = decidir(payload)
+    except Exception as e:  # falla cerrado: solo llega aquí con ciclos/ presente
+        motivo = f"el guardián falló ({type(e).__name__}: {e}); se niega por seguridad"
+    if motivo:
+        niega(motivo)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,17 @@
+{
+  "description": "Guardián de metodo-ciclico: con un ciclo abierto en el repo, niega por papel lo que no le toca (escrituras, lecturas de lo prohibido y lo oculto, git de escritura, ejecutores sin copia propia). Sin ciclos/ en el repo no corre.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Read|Grep|Glob|Edit|MultiEdit|Write|NotebookEdit|Bash|PowerShell|Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 15,
+            "command": "[ -d \"${CLAUDE_PROJECT_DIR:-.}/ciclos\" ] || exit 0; python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/guardia.py\" 2>/dev/null || python \"${CLAUDE_PLUGIN_ROOT}/hooks/guardia.py\" || { printf '%s' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"metodo-ciclico: el guardián no pudo correr (¿falta Python?); se niega mientras haya ciclos/ en este repo.\"}}'; exit 0; }"
+          }
+        ]
+      }
+    ]
+  }
+}

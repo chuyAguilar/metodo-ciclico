@@ -1,0 +1,15 @@
+{
+  "meta": "{{META}}",
+  "intensidad": "M",
+  "congelados": ["pruebas/aceptacion/"],
+  "prohibidos": [],
+  "fuera_de_alcance": [],
+  "ocultas_destino": "pruebas/ocultas/",
+  "enlazar": [],
+  "preparar": "",
+  "medicion": [
+    {"id": "A1", "nombre": "…", "tipo": "aceptacion", "cmd": "…", "timeout": 300, "al_congelar": "falla"},
+    {"id": "R1", "nombre": "…", "tipo": "regresion", "cmd": "…", "timeout": 600, "al_congelar": "pasa"}
+  ],
+  "presupuesto": {"ciclos_max": 6, "sin_mejora_max": 2, "repeticion_max": 2}
+}

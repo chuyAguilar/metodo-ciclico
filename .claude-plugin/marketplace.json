@@ -1,0 +1,16 @@
+{
+  "name": "metodo-ciclico",
+  "owner": {
+    "name": "chuyAguilar"
+  },
+  "metadata": {
+    "description": "El método cíclico: se delega una meta completa y se trabaja en ciclos autónomos con agentes especializados, un contrato congelado y un guardián que bloquea lo que no es de cada papel."
+  },
+  "plugins": [
+    {
+      "name": "ciclico",
+      "source": "./plugins/ciclico",
+      "description": "Skill metodo-ciclico: contrato y pruebas congelados, ciclos con ejecutores en paralelo (cada uno en su copia de git), verificador, tres críticos, juez, investigador de bloqueos y relator; reglas de parada deterministas y hook guardián por papel. Nada se copia al proyecto salvo ciclos/NNN-nombre/."
+    }
+  ]
+}

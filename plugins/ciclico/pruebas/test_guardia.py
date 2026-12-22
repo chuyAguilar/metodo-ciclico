@@ -1,0 +1,186 @@
+"""Pruebas del guardián (hooks/guardia.py y el comando de hooks.json) sobre un repo con un ciclo abierto."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+AQUI = Path(__file__).resolve().parent
+PLUGIN = AQUI.parent
+sys.path.insert(0, str(AQUI))
+sys.path.insert(0, str(PLUGIN / "hooks"))
+import guardia  # noqa: E402
+from test_ciclo import CALC_BUENA, Repo  # noqa: E402
+
+
+class Base(Repo):
+    congelar = True
+
+    def setUp(self):
+        super().setUp()
+        self.contrato()
+        if self.congelar:
+            self.ok("congelar")
+        self.meta = self.d.name
+        os.environ.pop("CLAUDE_PROJECT_DIR", None)
+
+    def decide(self, herramienta, entrada, papel=None, cwd=None):
+        p = {"tool_name": herramienta, "tool_input": entrada, "cwd": str(cwd or self.root)}
+        if papel:
+            p["agent_type"] = papel if ":" in papel else f"ciclico:{papel}"
+        return guardia.decidir(p)
+
+    def niega(self, *a, **k):
+        motivo = self.decide(*a, **k)
+        self.assertIsNotNone(motivo, f"debió negar: {a}")
+        return motivo
+
+    def deja(self, *a, **k):
+        motivo = self.decide(*a, **k)
+        self.assertIsNone(motivo, f"debió dejar {a}: {motivo}")
+
+    def w(self, ruta):
+        return {"file_path": str(ruta), "content": "x"}
+
+
+class TestCiclos(Base):
+    def test_conductor_no_escribe_codigo_ni_veredictos(self):
+        self.niega("Write", self.w(self.root / "calc.py"))
+        self.niega("Write", self.w(self.d / "veredictos" / "c1.json"))
+        self.niega("Write", self.w(self.d / "criticas" / "c1-h1-diseno.md"))
+        self.niega("Edit", {"file_path": str(self.d / "estado.json")})
+        self.niega("Write", self.w(self.d / "contrato.md"))  # congelado
+        self.deja("Write", self.w(self.d / "notas" / "encargo.md"))
+        self.deja("Write", self.w(self.root / "docs" / "BACKLOG.md"))
+
+    def test_ejecutor_solo_en_su_copia(self):
+        c = self.copia("agent-e")
+        self.deja("Write", self.w(c / "calc.py"), "ejecutor", cwd=c)
+        self.deja("Write", self.w("calc.py"), "ejecutor", cwd=c)  # relativa a su copia
+        self.assertIn("congelados", self.niega("Write", self.w(c / "pruebas/aceptacion/test_a.py"), "ejecutor", cwd=c))
+        self.niega("Write", self.w(c / "pruebas/ocultas/test_x.py"), "ejecutor", cwd=c)
+        self.niega("Write", self.w(c / f"ciclos/{self.meta}/descartados.md"), "ejecutor", cwd=c)
+        self.niega("Write", self.w(self.root / "calc.py"), "ejecutor", cwd=c)
+        self.assertIn("isolation", self.niega("Write", self.w(self.root / "calc.py"), "ejecutor"))
+        otra = self.copia("agent-otra")
+        self.niega("Write", self.w(otra / "calc.py"), "ejecutor", cwd=c)
+
+    def test_cada_papel_su_carpeta(self):
+        self.deja("Write", self.w(self.d / "criticas/c1-h1-correccion.md"), "critico-correccion")
+        self.niega("Write", self.w(self.root / "calc.py"), "critico-diseno")
+        self.deja("Write", self.w(self.d / "veredictos/c1.json"), "juez")
+        self.niega("Write", self.w(self.d / "criticas/x.md"), "juez")
+        self.deja("Write", self.w(self.d / "hipotesis/c1.md"), "estratega")
+        self.deja("Write", self.w(self.d / "bloqueos/1.md"), "investigador")
+        self.niega("Write", self.w(self.d / "entrega.md"), "relator")  # aún no es la entrega
+        self.niega("Write", self.w(self.root / "pruebas/aceptacion/test_b.py"), "autor-pruebas")  # ya congelado
+
+    def test_ajeno_no_escribe(self):
+        self.assertIn("ciclico", self.niega("Write", self.w(self.d / "notas/x.md"), "general-purpose"))
+        self.deja("Read", {"file_path": str(self.root / "calc.py")}, "Explore")
+
+    def test_ocultas_y_prohibidos_no_se_leen(self):
+        c = self.copia("agent-e")
+        oc = self.root / ".ocultas" / self.meta / "test_o.py"
+        self.niega("Read", {"file_path": str(oc)}, "ejecutor", cwd=c)
+        self.niega("Read", {"file_path": str(oc)})
+        self.niega("Grep", {"pattern": "x", "path": str(self.root / ".ocultas")}, "estratega")
+        self.niega("Glob", {"pattern": "**/.ocultas/**"}, "ejecutor", cwd=c)
+        self.niega("Read", {"file_path": str(self.root / "secretos" / "llave.txt")}, "juez")
+        self.niega("Read", {"file_path": "secretos/llave.txt"}, "ejecutor", cwd=c)
+        self.deja("Read", {"file_path": str(self.root / "pruebas/aceptacion/test_a.py")}, "ejecutor", cwd=c)
+
+    def test_git_de_solo_lectura(self):
+        self.deja("Bash", {"command": "git --no-optional-locks status --short"})
+        self.deja("Bash", {"command": "git log --oneline -3 && git diff --stat"})
+        self.deja("Bash", {"command": "git branch --show-current"})
+        for cmd in ("git commit -m x", "git push", "git reset --hard HEAD~1", "git checkout main",
+                    "git merge x", "git branch -D x", "git worktree remove x", "git stash", "cd x && git rebase y"):
+            self.niega("Bash", {"command": cmd})
+
+    def test_ciclo_py_por_papel(self):
+        self.deja("Bash", {"command": 'python3 "/x/scripts/ciclo.py" integrar /a c1-h1 "t"'})
+        self.deja("Bash", {"command": "python3 /x/ciclo.py medir /a c1-h1"}, "verificador")
+        self.niega("Bash", {"command": "python3 /x/ciclo.py integrar /a c1-h1 t"}, "verificador")
+        c = self.copia("agent-e")
+        self.deja("Bash", {"command": "python3 /x/ciclo.py enlazar ."}, "ejecutor", cwd=c)
+        self.niega("Bash", {"command": "python3 /x/ciclo.py descartar . c1-h1"}, "ejecutor", cwd=c)
+        self.niega("Bash", {"command": "python3 /x/ciclo.py registrar 1"}, "juez")
+
+    def test_shell_no_escribe_lo_vedado(self):
+        self.niega("Bash", {"command": f"echo x > ciclos/{self.meta}/veredictos/c1.json"})
+        self.niega("Bash", {"command": "cat .ocultas/x/test.py"})
+        self.niega("Bash", {"command": "cat ciclos/x/estado.json"})
+        self.niega("Bash", {"command": "ls secretos/"}, "ejecutor")
+        c = self.copia("agent-e")
+        self.niega("Bash", {"command": "sed -i s/6/0/ pruebas/aceptacion/test_a.py"}, "ejecutor", cwd=c)
+        self.niega("Bash", {"command": f"cat {self.root}/calc.py"}, "ejecutor", cwd=c)
+        self.deja("Bash", {"command": f"cd {c} && python3 -m unittest 2>&1 | tail -5"}, "ejecutor", cwd=c)
+        self.niega("Bash", {"command": "echo hola > nota.txt"}, "verificador")
+        self.deja("Bash", {"command": "python3 -m unittest pruebas.aceptacion.test_a 2>&1"}, "verificador")
+
+    def test_lanzamientos(self):
+        self.niega("Agent", {"subagent_type": "ciclico:ejecutor", "prompt": "x"})
+        self.deja("Agent", {"subagent_type": "ciclico:ejecutor", "prompt": "x", "isolation": "worktree"})
+        self.deja("Agent", {"subagent_type": "ciclico:juez", "prompt": "x"})
+        self.niega("Agent", {"subagent_type": "ciclico:juez", "prompt": "x"}, "estratega")
+
+    def test_sin_ciclo_abierto_no_dice_nada(self):
+        self.ok("cerrar", "agotado")
+        (self.d / "entrega.md").write_text("\n".join(__import__("ciclo").SECCIONES_ENTREGA) + "\n")
+        self.ok("terminar")
+        self.deja("Write", self.w(self.root / "calc.py"))
+        self.deja("Bash", {"command": "git commit -m x"})
+
+
+class TestContrato(Base):
+    congelar = False
+
+    def test_contrato_lo_escriben_analista_y_autor_pruebas(self):
+        self.deja("Write", self.w(self.d / "contrato.md"), "analista")
+        self.deja("Write", self.w(self.d / "guardia.json"), "analista")
+        self.niega("Write", self.w(self.root / "calc.py"), "analista")
+        self.deja("Write", self.w(self.root / "pruebas/aceptacion/test_b.py"), "autor-pruebas")
+        self.deja("Write", self.w(self.root / ".ocultas" / self.meta / "test_p.py"), "autor-pruebas")
+        self.deja("Read", {"file_path": str(self.root / ".ocultas" / self.meta / "test_o.py")}, "autor-pruebas")
+        self.niega("Write", self.w(self.root / "calc.py"), "autor-pruebas")
+        self.niega("Write", self.w(self.root / "calc.py"), "ejecutor")
+
+
+class TestSinCiclos(unittest.TestCase):
+    def test_repo_sin_ciclos(self):
+        p = {"tool_name": "Write", "tool_input": {"file_path": "/tmp/x"}, "cwd": str(PLUGIN)}
+        self.assertIsNone(guardia.decidir(p))
+
+
+class TestComandoDelHook(Base):
+    """El comando literal de hooks.json, por la shell, como lo corre Claude Code."""
+
+    def correr(self, payload, entorno):
+        cmd = json.loads((PLUGIN / "hooks" / "hooks.json").read_text())["hooks"]["PreToolUse"][0]["hooks"][0]
+        env = dict(os.environ, CLAUDE_PLUGIN_ROOT=str(PLUGIN), **entorno)
+        r = subprocess.run([shutil.which("bash") or "bash", "-c", cmd["command"]], input=json.dumps(payload), capture_output=True,
+                           text=True, env=env, timeout=30)
+        return r.returncode, r.stdout
+
+    def test_niega_por_la_shell(self):
+        rc, out = self.correr({"tool_name": "Write", "tool_input": self.w(self.root / "calc.py"), "cwd": str(self.root)},
+                              {"CLAUDE_PROJECT_DIR": str(self.root)})
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_sin_ciclos_ni_arranca_python(self):
+        rc, out = self.correr({"tool_name": "Write"}, {"CLAUDE_PROJECT_DIR": str(PLUGIN)})
+        self.assertEqual((rc, out), (0, ""))
+
+    def test_falla_cerrado_si_no_hay_python(self):
+        rc, out = self.correr({"tool_name": "Write"}, {"CLAUDE_PROJECT_DIR": str(self.root), "PATH": "/nada"})
+        self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+
+if __name__ == "__main__":
+    unittest.main()
