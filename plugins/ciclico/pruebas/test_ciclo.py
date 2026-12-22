@@ -261,6 +261,48 @@ class TestCiclo(Repo):
         self.assertEqual(out["rama_origen"], "main")
         self.assertEqual(out["meta"], "002-segunda")
 
+    def cerrada(self):
+        buena = self.copia("agent-a", CALC_BUENA)
+        self.ok("medir", str(buena), "c1-h1")
+        self.veredicto(1, "c1-h1")
+        self.ok("integrar", str(buena), "c1-h1", "suma de verdad")
+        self.ok("registrar", "1")
+        self.ok("cerrar", "suficiente")
+        (self.d / "entrega.md").write_text("# Entrega\n\n" + "\n\n".join(ciclo.SECCIONES_ENTREGA) +
+                                           "\n\n| Id | Criterio |\n| --- | --- |\n| A1 | <b>suma</b> |\n\n"
+                                           f"- Evidencia: `ciclos/{self.d.name}/bitacora.md` [medido]\n")
+        self.ok("terminar")
+
+    def test_ver_hace_una_pagina_local_con_el_marcador(self):
+        self.cerrada()
+        out = self.ok("ver", "--no-abrir")
+        ruta = Path(out.split("Página: ")[1].split("\n")[0])
+        h = ruta.read_text()
+        self.assertFalse(str(ruta).startswith(str(self.root)))  # fuera del repo: el árbol sigue limpio
+        self.assertEqual(sh(self.root, "status", "--porcelain"), "")
+        self.assertIn("Suficiente", h)
+        self.assertIn("antes: fallaba", h)  # el marcador compara con la base
+        self.assertIn("&lt;b&gt;suma&lt;/b&gt;", h)  # el texto de la entrega se escapa
+        self.assertIn('class="ruta" href="file://', h)  # las rutas que existen son enlaces
+        self.assertIn('class="marca medido"', h)
+        self.assertIn("git merge --no-ff ciclico/001-sumar", h)
+        self.assertNotIn("http", h.replace("http-equiv", ""))  # nada de terceros
+
+    def test_fusionar_integra_solo_una_meta_cerrada(self):
+        self.assertIn("cerrado", self.parado("fusionar"))
+        self.cerrada()
+        self.assertIn("Integrado", self.ok("fusionar"))
+        self.assertEqual(sh(self.root, "branch", "--show-current"), "main")
+        self.assertEqual((self.root / "calc.py").read_text(), CALC_BUENA)
+        self.assertIn("ya está integrada", self.parado("fusionar"))
+        self.assertNotIn("git merge --no-ff", Path(self.ok("ver", "--no-abrir").split("Página: ")[1].strip()).read_text())
+
+    def test_fusionar_con_arbol_sucio_para(self):
+        self.cerrada()
+        (self.root / "nota.txt").write_text("x")
+        self.assertIn("sin commit", self.parado("fusionar"))
+        self.assertEqual(sh(self.root, "rev-parse", "main"), self.main0)
+
     def test_bloqueo_sin_confirmar_no_cierra(self):
         self.assertIn("investigador", self.parado("cerrar", "bloqueado"))
         self.assertIn("siguiente", self.parado("cerrar", "suficiente"))
@@ -295,8 +337,19 @@ class TestDecidir(unittest.TestCase):
         e = self.estado([self.h(1)], {"A1": True}, [])  # los menores no entran en hallazgos_vigentes
         self.assertEqual(ciclo.decidir(e, self.G)["decision"], "suficiente")
 
-    def test_misma_firma_dos_ciclos_es_estancado(self):
-        e = self.estado([self.h(1, firmas=["x"]), self.h(2, firmas=["x", "y"])], None, [{"firma": "x"}])
+    def test_hallazgo_nuevo_con_un_solo_intento_sigue(self):
+        # el caso real de S0: aparece en el ciclo 1 y el ciclo 2 es el primer intento de cerrarlo
+        e = self.estado([self.h(1, firmas=["x"]), self.h(2, False, ["x"])], None, [{"firma": "x"}])
+        self.assertEqual(ciclo.decidir(e, self.G)["decision"], "seguir")
+
+    def test_misma_firma_tras_dos_intentos_es_estancado(self):
+        e = self.estado([self.h(1, firmas=["x"]), self.h(2, firmas=["x", "y"]), self.h(3, firmas=["x"])],
+                        None, [{"firma": "x"}])
+        self.assertEqual(ciclo.decidir(e, self.G)["decision"], "estancado")
+
+    def test_firma_del_diagnostico_de_la_base_cuenta_desde_el_ciclo_0(self):
+        e = self.estado([self.h(0, firmas=["x"]), self.h(1, firmas=["x"]), self.h(2, firmas=["x"])], None,
+                        [{"firma": "x"}])
         self.assertEqual(ciclo.decidir(e, self.G)["decision"], "estancado")
 
     def test_dos_sin_mejora_es_estancado(self):

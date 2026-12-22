@@ -48,21 +48,24 @@ cierre    investigador (si es un bloqueo) -> relator -> entrega.md -> ciclo.py t
 
 Todo queda en `ciclos/NNN-nombre/`, en la rama `ciclico/NNN-nombre`. Si la sesión se corta, vuelve a escribir `/ciclico:metodo-ciclico` en el mismo repo: retoma donde iba.
 
-Al terminar te da el comando para integrar la rama. **Ese paso lo das tú:**
+Al terminar te da un resumen corto y **una pregunta cerrada**: integrar, seguir con lo abierto en otra meta, ver la entrega o dejarlo en la rama. Solo hace lo que elijas; sin terminal interactiva (`claude -p`) no integra nada.
+
+«Ver la entrega» abre `entrega.md` como página en el navegador: arriba el resultado, el porqué, lo que queda abierto y cada criterio antes y después; abajo la entrega completa, con las rutas de la evidencia como enlaces. Es un archivo local en la carpeta temporal: nada sale de tu máquina y el repo no cambia. También a mano:
 
 ```bash
-git switch main && git merge --no-ff ciclico/001-exportar-excel
+python3 <carpeta de la skill>/scripts/ciclo.py ver        # la última meta, o: ver 001-exportar-excel
+python3 <carpeta de la skill>/scripts/ciclo.py fusionar   # integra la meta cerrada a su rama de origen
 ```
 
 ## Lo que se garantiza y cómo
 
 | Qué | Cómo | Quién lo hace cumplir |
 | --- | --- | --- |
-| La rama principal no se toca | Todo en `ciclico/NNN-nombre`; git de escritura solo por `ciclo.py`; sin push ni merge | El guardián (hook) y `ciclo.py` |
+| La rama principal no se toca | Todo en `ciclico/NNN-nombre`; git de escritura solo por `ciclo.py`; sin push; el merge solo si el autor lo elige | El guardián (hook) y `ciclo.py` |
 | No se hace trampa | El contrato y las pruebas se congelan en el commit base; se mide en limpio **restaurando las pruebas de la base**; casos ocultos que el ejecutor no ve; un crítico de integridad | `ciclo.py medir` e `integrar`, el guardián |
 | Cada quien su papel | 12 agentes con herramientas limitadas; los críticos y el juez no tienen Bash ni edición | Claude Code (`tools:`) y el guardián |
 | Entra solo lo que se midió y eligió el juez | La puerta compara el árbol medido, el veredicto y la mejora del puntaje | `ciclo.py integrar` |
-| Saber cuándo parar | Reglas deterministas: todo verde sin bloqueantes ni mayores = suficiente; la misma firma en N ciclos o N ciclos sin mejora = estancado; tope de ciclos | `ciclo.py siguiente` |
+| Saber cuándo parar | Reglas deterministas: todo verde sin bloqueantes ni mayores = suficiente; un hallazgo que sobrevive N intentos de cerrarlo, o N ciclos sin mejora = estancado; tope de ciclos | `ciclo.py siguiente` |
 | No inventar requisitos | Una sola ronda de preguntas antes del ciclo 1; un bloqueo se confirma con segunda opinión | El investigador |
 | Datos privados | `prohibidos` del contrato: ni se leen ni se escriben | El guardián |
 

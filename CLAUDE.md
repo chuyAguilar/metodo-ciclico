@@ -14,6 +14,7 @@ Este repo **es** el plugin `ciclico` (skill `metodo-ciclico`). Aquí no se corre
 | --- | --- |
 | `plugins/ciclico/skills/metodo-ciclico/SKILL.md` | El procedimiento del conductor |
 | `plugins/ciclico/skills/metodo-ciclico/scripts/ciclo.py` | Lo determinista: contrato, medición, puerta, registro y reglas de parada |
+| `plugins/ciclico/skills/metodo-ciclico/scripts/pagina.py` | La entrega como página HTML local (`ciclo.py ver`) |
 | `plugins/ciclico/skills/metodo-ciclico/formatos/` | Los formatos que copian `ciclo.py` y los agentes |
 | `plugins/ciclico/agents/` | Los 12 papeles |
 | `plugins/ciclico/hooks/` | El guardián (`guardia.py`) y su registro (`hooks.json`) |

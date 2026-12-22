@@ -36,7 +36,7 @@ import tempfile
 import time
 from pathlib import Path
 
-VERSION = "0.1.0"  # la misma que plugins/ciclico/.claude-plugin/plugin.json (scripts/validar.py lo comprueba)
+VERSION = "0.2.0"  # la misma que plugins/ciclico/.claude-plugin/plugin.json (scripts/validar.py lo comprueba)
 AQUI = Path(__file__).resolve().parent
 FORMATOS = AQUI.parent / "formatos"
 FASES = ("contrato", "ciclos", "entrega", "cerrado")
@@ -728,12 +728,13 @@ def decidir(estado: dict, guardia: dict) -> dict:
     if len(ciclos) >= p.get("ciclos_max", 6):
         return {"decision": "agotado", "motivo": f"se usaron los {len(ciclos)} ciclos del presupuesto"}
     r = p.get("repeticion_max", 2)
-    if len(ciclos) >= r:
-        persistentes = set(ciclos[-1]["firmas_abiertas"])
-        for h in ciclos[-r:]:
+    if len(ciclos) >= r and len(hist) > r:
+        # abierto antes de los últimos r ciclos y en cada uno de ellos: sobrevivió r intentos de arreglarlo
+        persistentes = set(hist[-1]["firmas_abiertas"])
+        for h in hist[-(r + 1):]:
             persistentes &= set(h["firmas_abiertas"])
         if persistentes:
-            return {"decision": "estancado", "motivo": f"siguen abiertos tras {r} ciclos: "
+            return {"decision": "estancado", "motivo": f"siguen abiertos tras {r} ciclos que intentaron cerrarlos: "
                                                        + ", ".join(sorted(persistentes))}
     s = p.get("sin_mejora_max", 2)
     if len(ciclos) >= s and not any(h["mejoro"] for h in ciclos[-s:]):
@@ -789,8 +790,77 @@ def cmd_terminar(a) -> None:
     git(root, "add", "-A", "--", *rutas)
     git(root, "commit", "-q", "-m", f"Cierra el ciclo {d.name}: {estado['resultado']}")
     print(f"Cerrado: {d.name} · {estado['resultado']} · rama {estado['rama']} sin tocar {estado['rama_origen']}.\n"
-          f"Para integrarlo (lo decide el autor): git switch {estado['rama_origen']} && "
-          f"git merge --no-ff {estado['rama']}")
+          f"Para verlo: ciclo.py ver · Para integrarlo (lo decide el autor): ciclo.py fusionar, "
+          f"o {comando_fusion(estado)}")
+
+
+def meta_para_ver(root: Path, nombre: str | None) -> tuple[Path, dict]:
+    """La meta pedida, o la abierta, o la última cerrada."""
+    todas = list(metas(root))
+    if not todas:
+        raise Parado("no hay ciclos en este repo")
+    if nombre:
+        elegidas = [(d, e) for d, e in todas if d.name == nombre or d.name.split("-", 1)[-1] == nombre]
+        if not elegidas:
+            raise Parado(f"no hay una meta «{nombre}»: " + ", ".join(d.name for d, _ in todas))
+        return elegidas[-1]
+    d, e = abierta(root)
+    return (d, e) if d is not None else todas[-1]
+
+
+def integrada(root: Path, estado: dict) -> bool:
+    return subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", estado.get("rama", "-"),
+                           estado.get("rama_origen", "-")], capture_output=True).returncode == 0
+
+
+def comando_fusion(estado: dict) -> str:
+    return f"git switch {estado['rama_origen']} && git merge --no-ff {estado['rama']}"
+
+
+def cmd_ver(a) -> None:
+    import tempfile
+    import webbrowser
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import pagina
+    root = raiz_principal()
+    d, estado = meta_para_ver(root, a.meta)
+    f = d / "entrega.md"
+    texto = f.read_text(encoding="utf-8") if f.exists() else \
+        "## Sin entrega todavía\n\nLa meta sigue abierta; la bitácora va abajo.\n\n" + \
+        ((d / "bitacora.md").read_text(encoding="utf-8") if (d / "bitacora.md").exists() else "")
+    mb = d / "candidatos" / "c0-h0" / "marcador.json"
+    base = {k: v.get("pasa") for k, v in (leer_json(mb).get("criterios") or {}).items()} if mb.exists() else None
+    comando = comando_fusion(estado) if estado.get("fase") == "cerrado" and not integrada(root, estado) else ""
+    destino = Path(tempfile.gettempdir()) / "metodo-ciclico" / f"{root.name}-{d.name}.html"
+    pagina.escribir(destino, d.name, estado, texto, root, comando, base)
+    print(f"Página: {destino}")
+    if not a.no_abrir and not os.environ.get("CICLICO_NO_ABRIR"):
+        print("Abierta en el navegador." if webbrowser.open(destino.as_uri()) else
+              "No encontré navegador: abre la ruta de arriba.")
+
+
+def cmd_fusionar(a) -> None:
+    """Integra una meta cerrada a su rama de origen. Solo cuando el autor lo eligió."""
+    root = raiz_principal()
+    d, estado = meta_para_ver(root, a.meta)
+    exigir_fase(estado, "cerrado")
+    if git(root, "status", "--porcelain").strip():
+        raise Parado("el árbol tiene cambios sin commit: guárdalos o descártalos antes de integrar")
+    rama, origen = estado["rama"], estado["rama_origen"]
+    for r in (rama, origen):
+        if subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "-q", f"refs/heads/{r}"],
+                          capture_output=True).returncode:
+            raise Parado(f"no existe la rama {r}")
+    if integrada(root, estado):
+        raise Parado(f"{rama} ya está integrada en {origen}")
+    git(root, "switch", "-q", origen)
+    r = subprocess.run(["git", "-C", str(root), "merge", "--no-ff", "-q", rama, "-m",
+                        f"Integra {d.name}: {estado.get('resultado')}"], capture_output=True, text=True)
+    if r.returncode:
+        subprocess.run(["git", "-C", str(root), "merge", "--abort"], capture_output=True)
+        git(root, "switch", "-q", rama)
+        raise Parado(f"el merge choca con {origen} y quedó deshecho; resuélvelo a mano: {comando_fusion(estado)}")
+    print(f"Integrado: {rama} → {origen} ({git(root, 'rev-parse', '--short', 'HEAD').strip()}).")
 
 
 def cmd_estado(a) -> None:
@@ -840,6 +910,11 @@ def main(argv=None) -> int:
     s.add_argument("motivo", nargs="?", default="")
     sub.add_parser("terminar")
     sub.add_parser("estado")
+    s = sub.add_parser("ver")
+    s.add_argument("meta", nargs="?")
+    s.add_argument("--no-abrir", action="store_true")
+    s = sub.add_parser("fusionar")
+    s.add_argument("meta", nargs="?")
     a = ap.parse_args(argv)
     try:
         globals()["cmd_" + a.cmd](a)

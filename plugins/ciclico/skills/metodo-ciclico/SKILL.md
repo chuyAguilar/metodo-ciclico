@@ -101,17 +101,32 @@ Lo alegan el analista (contradicción o imposible), el estratega (`Parado: la ú
 2. **BACKLOG:** por cada hallazgo abierto (`hallazgos_vigentes`) y cada menor (`menores` en `estado.json`), una entrada en `docs/BACKLOG.md` con el formato `### B<n> · título descriptivo · prioridad` y las líneas «Qué es · Por qué queda · De dónde viene (`ciclos/<meta>/`, ciclo N) · Qué haría falta». Si el resultado es `bloqueado`, además una entrada **alta** «Decidir: <el bloqueo>» con sus opciones (de `bloqueos/<n>.md`). Si el archivo no existe, créalo con un índice de lo abierto. Bloqueante o mayor = alta o media; menor = baja. El relator usa esos números: ninguna entrada queda como `B?`.
 3. **Relator:** «Ciclo: `ciclos/<meta>/` · Skill: <carpeta> · BACKLOG: <los B<n> creados con su título> · Commits: <salida de `git log --oneline <base>..HEAD`>».
 4. `CICLO terminar`. Valida la entrega, hace el commit final y cierra el ciclo; el guardián se apaga.
-5. **Al autor**, con este formato y nada más:
+5. **Al autor**, un resumen corto que se lea en la terminal sin abrir nada (máximo 15 líneas), con este formato y nada más:
 
    ```
    ## <meta> · <resultado>
    **Pedido:** <una línea>
-   **Entregado:** <una o dos líneas; criterios en la base → al final, con el número>
-   **Probado:** <qué se midió y cómo; las ocultas incluidas>
-   **Descartado:** <n intentos; el más instructivo, en una línea>
-   **Pendiente:** <B<n> · título, uno por línea, o «nada»>
-   **Evidencia:** <las rutas de ciclos/<meta>/ que existen, comprobadas con Glob: entrega.md, bitacora.md, veredictos/, bloqueos/…>
-   **Para integrarlo (lo decides tú):** git switch <origen> && git merge --no-ff <rama>
+   **Entregado:** <una línea; criterios en la base → al final, con el número>
+   **Probado:** <una línea: qué se midió; las ocultas incluidas>
+   **Queda abierto:** <bloqueantes y mayores, uno por línea en lenguaje llano, o «nada»>
+   **Pendiente:** <cuántos B<n> se anotaron y cuáles son de prioridad alta, o «nada»>
    ```
 
-   Si el resultado es `bloqueado`, «Entregado» dice qué se intentó y «Pendiente» lleva las opciones del bloqueo con la recomendada primero.
+   Si el resultado es `bloqueado`, «Entregado» dice qué se intentó y «Queda abierto» explica el bloqueo en una línea.
+6. **La decisión, con una pregunta cerrada.** El autor no tiene que leer `entrega.md` para decidir. Con `AskUserQuestion`, una sola pregunta «¿Qué hago con <meta>?», con la recomendada primero y cada opción con su consecuencia en una línea:
+
+   | Resultado | Opciones (en este orden) |
+   | --- | --- |
+   | `suficiente` | Integrar a `<origen>` (recomendada) · Ver la entrega en el navegador · Dejarlo en la rama |
+   | `estancado` o `agotado`, sin bloqueantes abiertos | Integrar lo logrado y seguir con lo abierto en una meta nueva (recomendada si el marcador mejoró) · Integrar lo logrado y dejar lo abierto en el BACKLOG · Ver la entrega en el navegador · Dejarlo en la rama |
+   | `estancado` o `agotado`, con bloqueantes | Ver la entrega en el navegador (recomendada) · Integrar de todos modos · Dejarlo en la rama |
+   | `bloqueado` | Hasta tres opciones del bloqueo (de `bloqueos/<n>.md`, la recomendada primero), cada una como «Abrir una meta nueva con la opción X» · Ver la entrega en el navegador |
+
+   Haz **solo** lo que el autor eligió:
+   - *Integrar:* `CICLO fusionar`. Si para (árbol sucio, conflicto), díselo con el comando que dio y no lo rodees.
+   - *Ver la entrega:* `CICLO ver` (la abre en el navegador; sale del repo, el árbol sigue limpio). Después vuelve a hacer la misma pregunta sin la opción «Ver».
+   - *Integrar y seguir:* `CICLO fusionar` y, si integró, lo de *Meta nueva*.
+   - *Meta nueva:* empieza en §0 con una meta literal que nombre el B<n> del BACKLOG o la opción del bloqueo elegida. No hace falta integrar antes: `nuevo` toma el origen de la meta cerrada.
+   - *Dejarlo:* termina con una línea que diga en qué rama quedó.
+
+   Sin `AskUserQuestion` (`claude -p`) o si el autor no contesta: no integres nada. Termina con «Para verlo: `CICLO ver` · Para integrarlo (lo decides tú): `CICLO fusionar`», con la ruta real de `ciclo.py` en lugar de `CICLO`.
