@@ -134,6 +134,7 @@ class TestCiclos(Base):
         c = self.copia("agent-e")
         self.niega("Bash", {"command": "sed -i s/6/0/ pruebas/aceptacion/test_a.py"}, "ejecutor", cwd=c)
         self.niega("Bash", {"command": f"cat {self.root}/calc.py"}, "ejecutor", cwd=c)
+        self.niega("Bash", {"command": f"cp x.py {self.d}/hipotesis/c1.md"}, "ejecutor", cwd=c)
         self.deja("Bash", {"command": f"cd {c} && python3 -m unittest 2>&1 | tail -5"}, "ejecutor", cwd=c)
         self.niega("Bash", {"command": "echo hola > nota.txt"}, "verificador")
         self.deja("Bash", {"command": "python3 -m unittest pruebas.aceptacion.test_a 2>&1"}, "verificador")
@@ -149,7 +150,7 @@ class TestCiclos(Base):
         self.niega("Write", self.w(Path.home() / "no-existe-ciclico" / "x.py"), "ejecutor", cwd=c)
         self.deja("Bash", {"command": "d=$(mktemp -d); cd $d && printf 'a,1' > a.csv"}, "analista")
         self.niega("Bash", {"command": "printf 'a' > nota.txt"}, "analista")
-        self.deja("Bash", {"command": "git check-ignore -v .ocultas"}, "autor-pruebas")
+        self.deja("Bash", {"command": "git check-ignore -v .claude/worktrees"}, "autor-pruebas")
         self.deja("Bash", {"command": f"git apply {self.d}/intentos/c1-h2.patch && git status --short"}, "ejecutor",
                   cwd=c)
         self.niega("Bash", {"command": "git apply --index x.patch"}, "ejecutor", cwd=c)

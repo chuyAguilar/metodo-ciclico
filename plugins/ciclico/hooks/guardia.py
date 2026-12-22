@@ -228,8 +228,10 @@ def decidir_comando(papel, comando: str, cwd, root, meta, fase, guardia) -> str 
         raiz = str(root)
         for m in re.finditer(re.escape(raiz) + r"(/[^\s'\"]*)?", bajo):
             ruta = m.group(0)
-            if not ruta.startswith(str(copia)):
-                return "el ejecutor no usa rutas del repo principal desde la shell (léelas con Read)"
+            r_rel = relativa(Path(ruta), root) or ""
+            if ruta.startswith(str(copia)) or r_rel.startswith(f"ciclos/{meta}/"):
+                continue  # su copia, o el material del ciclo (hipótesis, intentos), que escribir ya está negado
+            return "el ejecutor no usa rutas del repo principal desde la shell (léelas con Read)"
     return None
 
 
