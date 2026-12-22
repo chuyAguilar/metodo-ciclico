@@ -6,6 +6,8 @@ Una entrada por versión, la más nueva arriba, en lenguaje llano. La lee `/cicl
 
 - Comandos nuevos: `/ciclico:retomar` (dónde va el proyecto, respecto a su hoja de ruta, y qué sigue), `/ciclico:actualizar-metodo` (si hay versión nueva, qué trae y cuándo pasar a ella), `/ciclico:iniciar-proyecto` (deja el repo listo para correr metas) y `/ciclico:actualizar-proyecto` (le lleva los cambios de esas plantillas).
 - Las invariantes del proyecto se declaran en `.claude/ciclico.json` y llegan al analista, a los críticos y al juez.
+- Integrar es siempre con `ciclo.py fusionar` (la entrega y la página ya no dan un `git merge` a mano, que se saltaría el freno de los bloqueantes).
+- La entrega cita los requisitos del proyecto con su nombre tal cual, sin renombrarlos.
 - Plantillas: primera versión. `.claude/ciclico.json` (huella: el archivo), el bloque del método en `CLAUDE.md` (huella: `<!-- ciclico -->`), `docs/BACKLOG.md` y los permisos que niegan secretos sin bloquear `.env.example`.
 
 ## 0.5.0 · 2026-12-22

@@ -934,8 +934,7 @@ def cmd_terminar(a) -> None:
     git(root, "add", "-A", "--", *rutas)
     git(root, "commit", "-q", "-m", f"Cierra {nombre_meta(d.name, estado)}: {estado['resultado']}")
     print(f"Cerrado: {nombre_meta(d.name, estado)} · {estado['resultado']} · rama {estado['rama']} sin tocar {estado['rama_origen']}.\n"
-          f"Para verlo: ciclo.py ver · Para integrarlo (lo decide el autor): ciclo.py fusionar, "
-          f"o {comando_fusion(estado)}")
+          f"Para verlo: ciclo.py ver · Para integrarlo (lo decide el autor): {comando_fusion(estado)}")
 
 
 def meta_para_ver(root: Path, nombre: str | None) -> tuple[Path, dict]:
@@ -1044,7 +1043,8 @@ def opciones(root: Path, d: Path, estado: dict) -> dict:
 
 
 def comando_fusion(estado: dict) -> str:
-    return f"git switch {estado['rama_origen']} && git merge --no-ff {estado['rama']}"
+    """Integrar es siempre con `fusionar`, que frena los bloqueantes; un `git merge` a mano se los saltaría."""
+    return f'python3 "{Path(__file__).resolve()}" fusionar {estado.get("meta", "")}'.rstrip()
 
 
 def cmd_ver(a) -> None:
@@ -1115,7 +1115,8 @@ def cmd_fusionar(a) -> None:
     if r.returncode:
         subprocess.run(["git", "-C", str(root), "revert" if previo else "merge", "--abort"], capture_output=True)
         git(root, "switch", "-q", rama)
-        raise Parado(f"el merge choca con {origen} y quedó deshecho; resuélvelo a mano: {comando_fusion(estado)}")
+        raise Parado(f"el merge choca con {origen} y quedó deshecho; resuélvelo a mano: "
+                     f"git switch {origen} && git merge --no-ff {rama}")
     print(f"Integrado: {nombre_meta(d.name, estado)} · {rama} → {origen} ({git(root, 'rev-parse', '--short', 'HEAD').strip()}).")
 
 

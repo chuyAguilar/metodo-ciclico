@@ -232,7 +232,7 @@ class TestCiclo(Repo):
         self.assertTrue((self.d / "ocultas" / "test_o.py").exists())
         (self.d / "entrega.md").write_text("\n".join(ciclo.SECCIONES_ENTREGA) + "\n")
         out = self.ok("terminar")
-        self.assertIn("git merge --no-ff ciclico/001-sumar", out)
+        self.assertIn("fusionar 001-sumar", out)
         self.assertEqual(sh(self.root, "status", "--porcelain"), "")
         self.assertEqual(sh(self.root, "rev-parse", "main"), self.main0)  # main no se movió
         self.assertNotIn("ciclos", sh(self.root, "ls-tree", "--name-only", "main"))
@@ -324,7 +324,7 @@ class TestCiclo(Repo):
         self.assertIn("&lt;b&gt;suma&lt;/b&gt;", h)  # el texto de la entrega se escapa
         self.assertIn('class="ruta" href="file://', h)  # las rutas que existen son enlaces
         self.assertIn('class="marca medido"', h)
-        self.assertIn("git merge --no-ff ciclico/001-sumar", h)
+        self.assertIn("fusionar 001-sumar", h)
         self.assertNotIn("http", h.replace("http-equiv", ""))  # nada de terceros
 
     def test_fusionar_integra_solo_una_meta_cerrada(self):
@@ -335,7 +335,7 @@ class TestCiclo(Repo):
         self.assertEqual(sh(self.root, "branch", "--show-current"), "main")
         self.assertEqual((self.root / "calc.py").read_text(), CALC_BUENA)
         self.assertIn("ya está integrada", self.parado("fusionar"))
-        self.assertNotIn("git merge --no-ff", Path(self.ok("ver", "--no-abrir").split("Página: ")[1].strip()).read_text())
+        self.assertNotIn("fusionar 001-sumar", Path(self.ok("ver", "--no-abrir").split("Página: ")[1].strip()).read_text())
 
     def opciones(self):
         return json.loads(self.ok("opciones"))
