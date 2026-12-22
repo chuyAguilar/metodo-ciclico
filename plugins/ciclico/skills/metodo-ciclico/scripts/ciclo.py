@@ -388,6 +388,11 @@ def cmd_nuevo(a) -> None:
     if not origen or subprocess.run(["git", "-C", str(root), "rev-parse", "--verify", "HEAD"],
                                     capture_output=True).returncode:
         raise Parado("hace falta una rama con al menos un commit")
+    if origen.startswith("ciclico/"):  # se retoma desde la rama de un ciclo cerrado: el origen sigue siendo el suyo
+        previo = next((e for _, e in metas(root) if e.get("rama") == origen), None)
+        if previo is None:
+            raise Parado(f"la rama {origen} parece de un ciclo, pero no encuentro su estado.json")
+        origen = previo["rama_origen"]
     excluir(root, EXCLUIR)
     if git(root, "status", "--porcelain"):
         raise Parado("el árbol tiene cambios sin commit: guárdalos antes de abrir un ciclo")

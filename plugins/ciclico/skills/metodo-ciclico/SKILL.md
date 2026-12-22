@@ -98,7 +98,7 @@ Lo alegan el analista (contradicción o imposible), el estratega (`Parado: la ú
 ## 5 · Cerrar y entregar
 
 1. `CICLO cerrar <suficiente|bloqueado|estancado|agotado> "<motivo en una línea>"`. Revela las ocultas en `ciclos/<meta>/ocultas/` y limpia las copias.
-2. **BACKLOG:** por cada hallazgo abierto (`hallazgos_vigentes`) y cada menor (`menores` en `estado.json`), una entrada en `docs/BACKLOG.md` con el formato `### B<n> · título descriptivo · prioridad` y las líneas «Qué es · Por qué queda · De dónde viene (`ciclos/<meta>/`, ciclo N) · Qué haría falta». Si el archivo no existe, créalo con un índice de lo abierto. Bloqueante o mayor = alta o media; menor = baja.
+2. **BACKLOG:** por cada hallazgo abierto (`hallazgos_vigentes`) y cada menor (`menores` en `estado.json`), una entrada en `docs/BACKLOG.md` con el formato `### B<n> · título descriptivo · prioridad` y las líneas «Qué es · Por qué queda · De dónde viene (`ciclos/<meta>/`, ciclo N) · Qué haría falta». Si el resultado es `bloqueado`, además una entrada **alta** «Decidir: <el bloqueo>» con sus opciones (de `bloqueos/<n>.md`). Si el archivo no existe, créalo con un índice de lo abierto. Bloqueante o mayor = alta o media; menor = baja. El relator usa esos números: ninguna entrada queda como `B?`.
 3. **Relator:** «Ciclo: `ciclos/<meta>/` · Skill: <carpeta> · BACKLOG: <los B<n> creados con su título> · Commits: <salida de `git log --oneline <base>..HEAD`>».
 4. `CICLO terminar`. Valida la entrega, hace el commit final y cierra el ciclo; el guardián se apaga.
 5. **Al autor**, con este formato y nada más:
@@ -110,7 +110,7 @@ Lo alegan el analista (contradicción o imposible), el estratega (`Parado: la ú
    **Probado:** <qué se midió y cómo; las ocultas incluidas>
    **Descartado:** <n intentos; el más instructivo, en una línea>
    **Pendiente:** <B<n> · título, uno por línea, o «nada»>
-   **Evidencia:** ciclos/<meta>/entrega.md · bitacora.md · veredictos/
+   **Evidencia:** <las rutas de ciclos/<meta>/ que existen, comprobadas con Glob: entrega.md, bitacora.md, veredictos/, bloqueos/…>
    **Para integrarlo (lo decides tú):** git switch <origen> && git merge --no-ff <rama>
    ```
 

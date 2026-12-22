@@ -253,6 +253,14 @@ class TestCiclo(Repo):
         self.assertIn("sin cambios", self.ok("descartar", str(c), "c1-h1"))
         self.assertIn("c1-h1", (self.d / "descartados.md").read_text())
 
+    def test_tras_un_ciclo_cerrado_el_origen_sigue_siendo_main(self):
+        self.ok("cerrar", "agotado")
+        (self.d / "entrega.md").write_text("\n".join(ciclo.SECCIONES_ENTREGA) + "\n")
+        self.ok("terminar")
+        out = json.loads(self.ok("nuevo", "segunda", "meta"))
+        self.assertEqual(out["rama_origen"], "main")
+        self.assertEqual(out["meta"], "002-segunda")
+
     def test_bloqueo_sin_confirmar_no_cierra(self):
         self.assertIn("investigador", self.parado("cerrar", "bloqueado"))
         self.assertIn("siguiente", self.parado("cerrar", "suficiente"))
