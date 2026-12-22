@@ -8,13 +8,14 @@
 
 ## Índice de lo abierto
 
-*Alta: 0 · Media: 3 · Baja: 2.*
+*Alta: 0 · Media: 4 · Baja: 2.*
 
 - B1 · El guardián no ve lo que escribe un programa por dentro · media
 - B2 · Sin probar en Windows · media
 - B3 · Las firmas de los hallazgos dependen de que el juez las repita igual · media
 - B4 · Un proyecto no puede ajustar los papeles · baja
 - B5 · El costo de cada ciclo no queda registrado · baja
+- B6 · No encadena varias metas de una hoja de ruta · media
 
 ## Abiertos
 
@@ -52,6 +53,13 @@
 - Por qué queda: el conductor no ve el costo de sus subagentes desde dentro de la sesión.
 - De dónde viene: los escenarios (el costo se leyó del registro de `claude -p`).
 - Qué haría falta: un hook `SubagentStop` que anote el uso por papel en `ciclos/<meta>/costos.jsonl`.
+
+### B6 · No encadena varias metas de una hoja de ruta · media
+
+- Qué es: una corrida trabaja una meta con un contrato. Un proyecto con varios slices (p. ej. un NORTH_STAR con S0…S5) se lanza meta por meta a mano.
+- Por qué queda: encadenar pide decidir cuándo una entrega es base suficiente para la siguiente sin el autor; hoy lo decide él al leer entrega.md.
+- De dónde viene: la revisión del proyecto asistente-personal (2026-12-21).
+- Qué haría falta: una skill `hoja-de-ruta` que lance metas en orden y pare en la primera que no salga «suficiente».
 
 ## Cerrados
 
