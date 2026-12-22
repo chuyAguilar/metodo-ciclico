@@ -50,13 +50,14 @@ Cada meta lleva un **título que dice qué entrega**, y así se nombra en todo: 
 
 Todo queda en `ciclos/NNN-nombre/`, en la rama `ciclico/NNN-nombre`. Si la sesión se corta, vuelve a escribir `/ciclico:metodo-ciclico` en el mismo repo: retoma donde iba.
 
-Al terminar te da un resumen corto y **una pregunta cerrada**: integrar, seguir con lo abierto en otra meta, ver la entrega o dejarlo en la rama. Solo hace lo que elijas; sin terminal interactiva (`claude -p`) no integra nada.
+Al terminar te da un resumen corto y **una pregunta cerrada**: integrar, seguir con lo abierto en otra meta, ver la entrega o dejarlo en la rama. Las opciones y la recomendada no las elige el agente: las calcula `ciclo.py opciones` con lo que quedó abierto, y cada una dice qué pasa y cómo se deshace. Una meta que deja abierto un bloqueante que ella introdujo no se integra sin un motivo escrito, y si expone datos privados o rompe una invariante no se integra nunca. Solo hace lo que elijas; sin terminal interactiva (`claude -p`) no integra nada.
 
 «Ver la entrega» abre `entrega.md` como página en el navegador: arriba el resultado, el porqué, lo que queda abierto y cada criterio antes y después; abajo la entrega completa, con las rutas de la evidencia como enlaces. Es un archivo local en la carpeta temporal: nada sale de tu máquina y el repo no cambia. También a mano:
 
 ```bash
 python3 <carpeta de la skill>/scripts/ciclo.py ver        # la última meta, o: ver 001-exportar-excel
 python3 <carpeta de la skill>/scripts/ciclo.py fusionar   # integra la meta cerrada a su rama de origen
+python3 <carpeta de la skill>/scripts/ciclo.py deshacer   # revierte esa integración con un commit propio
 ```
 
 ## Lo que se garantiza y cómo

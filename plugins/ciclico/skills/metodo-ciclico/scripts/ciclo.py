@@ -36,7 +36,7 @@ import tempfile
 import time
 from pathlib import Path
 
-VERSION = "0.4.0"  # la misma que plugins/ciclico/.claude-plugin/plugin.json (scripts/validar.py lo comprueba)
+VERSION = "0.5.0"  # la misma que plugins/ciclico/.claude-plugin/plugin.json (scripts/validar.py lo comprueba)
 AQUI = Path(__file__).resolve().parent
 FORMATOS = AQUI.parent / "formatos"
 FASES = ("contrato", "ciclos", "entrega", "cerrado")
@@ -307,7 +307,8 @@ def puntaje(pasa: int, bloq: int, mayor: int) -> list:
 
 
 def graves(hs) -> list:
-    return [{k: h[k] for k in ("firma", "gravedad", "resumen")} for h in hs if h["gravedad"] != "menor"]
+    return [{k: h[k] for k in ("firma", "gravedad", "resumen", "sensible") if k in h} for h in hs
+            if h["gravedad"] != "menor"]
 
 
 def vigente_ajustado(estado: dict, v: dict) -> tuple[list, list]:
@@ -453,6 +454,8 @@ def errores_veredicto(v: dict, n: int) -> list[str]:
         for k in ("candidato", "firma", "gravedad", "lente", "resumen"):
             if not h.get(k):
                 e.append(f"hallazgos[{i}].{k} falta")
+        if "sensible" in h and not isinstance(h["sensible"], bool):
+            e.append(f"hallazgos[{i}].sensible es true o false (expone datos privados o rompe una invariante)")
         if h.get("gravedad") not in GRAVEDADES:
             e.append(f"hallazgos[{i}].gravedad tiene que ser una de {', '.join(GRAVEDADES)}")
     if not isinstance(v.get("descartes", []), list):
@@ -949,9 +952,85 @@ def meta_para_ver(root: Path, nombre: str | None) -> tuple[Path, dict]:
     return (d, e) if d is not None else todas[-1]
 
 
+def deshecha(root: Path, estado: dict) -> str | None:
+    """El commit que deshizo la integración de la meta, si es lo último que le pasó en su origen."""
+    r = subprocess.run(["git", "-C", str(root), "log", estado.get("rama_origen", "-"), "-E", "--format=%H %B%x00",
+                        f"--grep=^Ciclico-(deshace|reintegra): {re.escape(estado.get('rama', '-'))}$"],
+                       capture_output=True, text=True)
+    ultimo = r.stdout.split("\x00")[0].strip() if r.returncode == 0 else ""
+    return ultimo.split()[0] if ultimo and f"Ciclico-deshace: {estado.get('rama')}" in ultimo else None
+
+
 def integrada(root: Path, estado: dict) -> bool:
     return subprocess.run(["git", "-C", str(root), "merge-base", "--is-ancestor", estado.get("rama", "-"),
-                           estado.get("rama_origen", "-")], capture_output=True).returncode == 0
+                           estado.get("rama_origen", "-")], capture_output=True).returncode == 0 \
+        and not deshecha(root, estado)
+
+
+def abiertos(d: Path, estado: dict) -> dict:
+    """Lo grave que queda abierto al cerrar, separado en lo que ya traía el origen y lo que la meta introdujo."""
+    v0 = d / "veredictos" / "c0.json"
+    base = {h["firma"] for h in (leer_json(v0).get("hallazgos") or []) if h.get("candidato") == "c0-h0"} \
+        if v0.exists() else set()
+    hs = estado.get("hallazgos_vigentes") or []
+    nuevos = [h for h in hs if h["gravedad"] == "bloqueante" and h["firma"] not in base]
+    return {"nuevos": nuevos, "sensibles": [h for h in nuevos if h.get("sensible")],
+            "previos": [h for h in hs if h["gravedad"] == "bloqueante" and h["firma"] in base],
+            "mayores": [h for h in hs if h["gravedad"] == "mayor"], "mejoro": bool(estado.get("ultimo_integrado"))}
+
+
+def opciones(root: Path, d: Path, estado: dict) -> dict:
+    """La pregunta del cierre: opciones, orden, recomendada (la primera) y qué hacer si nadie contesta. El conductor
+    la copia tal cual; así una mala recomendación no depende del criterio de un agente (B11)."""
+    o, res, origen = abiertos(d, estado), estado.get("resultado"), estado.get("rama_origen")
+    firmas = lambda hs: ", ".join(h["firma"] for h in hs)  # noqa: E731
+    integrar = {"etiqueta": f"Integrar a {origen}", "accion": "fusionar",
+                "consecuencia": f"Lo logrado entra a {origen}.", "deshacer": "ciclo.py deshacer (un commit que lo revierte)"}
+    ver = {"etiqueta": "Ver la entrega", "accion": "ver", "consecuencia": "Abre la entrega en el navegador; no cambia "
+           "nada y después se vuelve a preguntar.", "deshacer": "no hace falta"}
+    dejar = {"etiqueta": "Dejarlo en la rama", "accion": "nada", "consecuencia": f"No se toca {origen}; todo queda en "
+             f"{estado.get('rama')}.", "deshacer": "no hace falta"}
+    seguir = {"etiqueta": "Seguir en una meta nueva", "accion": "meta-nueva", "consecuencia": f"No se toca {origen}: "
+              "una meta nueva parte de esta rama para lo abierto y al integrarla entra todo junto.",
+              "deshacer": "no hace falta (nada entra a " + str(origen) + ")"}
+    if integrada(root, estado):
+        lista = [{**dejar, "etiqueta": "Dejarlo así", "consecuencia": f"Ya está integrada en {origen}."}, ver,
+                 {"etiqueta": "Deshacer la integración", "accion": "deshacer", "consecuencia": f"Revierte la "
+                  f"integración en {origen} con un commit propio.", "deshacer": "ciclo.py fusionar la vuelve a integrar"}]
+        por_que = "ya está integrada"
+    elif res == "bloqueado":
+        lista = [{"etiqueta": "Meta nueva con la opción X", "accion": "meta-nueva", "consecuencia": "Hasta tres, una "
+                  "por opción de bloqueos/<n>.md, la recomendada primero.", "deshacer": "no hace falta"}, ver, dejar]
+        por_que = "la meta se bloqueó: decide el autor entre las opciones del bloqueo"
+    elif o["nuevos"]:
+        seguir["etiqueta"] = "Arreglarlo en una meta nueva"
+        lista = [seguir, ver, dejar]
+        por_que = f"la meta introdujo bloqueantes que siguen abiertos ({firmas(o['nuevos'])})"
+        if o["sensibles"]:
+            por_que += "; exponen datos privados o rompen una invariante, así que no se integran"
+        else:
+            lista.insert(2, {**integrar, "etiqueta": "Integrar de todos modos", "accion": "fusionar --con-bloqueantes",
+                             "consecuencia": f"{origen} queda con {firmas(o['nuevos'])}; pide un motivo en una línea "
+                             "que se guarda en el commit."})
+    elif res == "suficiente" or not o["mayores"]:
+        lista = [integrar, ver, dejar]
+        if res != "suficiente":
+            integrar["consecuencia"] += " Lo que queda son menores: van al BACKLOG, no a otra meta."
+        por_que = "cumple" if res == "suficiente" else "lo que queda abierto es solo pulido"
+        if not o["mejoro"] and res != "suficiente":
+            lista, por_que = [dejar, ver, integrar], "no hubo ninguna mejora integrada: no hay nada nuevo que llevar"
+    elif o["mejoro"]:
+        lista = [{**integrar, "etiqueta": "Integrar y seguir", "accion": "fusionar y meta-nueva", "consecuencia":
+                  f"Lo logrado entra a {origen} y una meta nueva sigue con {firmas(o['mayores'])}."},
+                 {**integrar, "etiqueta": "Integrar y anotar", "consecuencia": f"Lo logrado entra a {origen}; lo "
+                  "abierto queda en el BACKLOG."}, ver, dejar]
+        por_que = f"mejoró y quedan mayores abiertos ({firmas(o['mayores'])})"
+    else:
+        lista, por_que = [seguir, ver, dejar], "no hubo ninguna mejora integrada y quedan mayores abiertos"
+    lista[0] = {**lista[0], "recomendada": True}
+    return {"pregunta": f"¿Qué hago con {nombre_meta(d.name, estado)}?", "por_que": por_que, "opciones": lista,
+            "sin_respuesta": "nada: no se integra; se dan los comandos para verlo e integrarlo",
+            "bloqueantes_previos": firmas(o["previos"]) or None}
 
 
 def comando_fusion(estado: dict) -> str:
@@ -980,11 +1059,27 @@ def cmd_ver(a) -> None:
               "No encontré navegador: abre la ruta de arriba.")
 
 
+def cmd_opciones(a) -> None:
+    root = raiz_principal()
+    d, estado = meta_para_ver(root, a.meta)
+    exigir_fase(estado, "cerrado")
+    print(json.dumps(opciones(root, d, estado), ensure_ascii=False, indent=2))
+
+
 def cmd_fusionar(a) -> None:
     """Integra una meta cerrada a su rama de origen. Solo cuando el autor lo eligió."""
     root = raiz_principal()
     d, estado = meta_para_ver(root, a.meta)
     exigir_fase(estado, "cerrado")
+    o = abiertos(d, estado)
+    if o["sensibles"]:
+        raise Parado(f"no se integra: {', '.join(h['firma'] for h in o['sensibles'])} expone datos privados o rompe "
+                     "una invariante, y la meta lo introdujo. Arréglalo en una meta nueva que parta de esta rama")
+    motivo = (a.con_bloqueantes or "").strip()
+    if o["nuevos"] and len(motivo.split()) < 3:
+        raise Parado(f"la meta deja bloqueantes abiertos que introdujo ({', '.join(h['firma'] for h in o['nuevos'])}): "
+                     "lo seguro es arreglarlo en una meta nueva que parta de esta rama. Para integrar de todos modos: "
+                     "fusionar --con-bloqueantes \"<por qué, en una línea>\"")
     if git(root, "status", "--porcelain").strip():
         raise Parado("el árbol tiene cambios sin commit: guárdalos o descártalos antes de integrar")
     rama, origen = estado["rama"], estado["rama_origen"]
@@ -994,14 +1089,57 @@ def cmd_fusionar(a) -> None:
             raise Parado(f"no existe la rama {r}")
     if integrada(root, estado):
         raise Parado(f"{rama} ya está integrada en {origen}")
+    cuerpo = f"\n\nCon bloqueantes abiertos: {', '.join(h['firma'] for h in o['nuevos'])}\nMotivo: {motivo}" \
+        if o["nuevos"] else ""
+    previo = deshecha(root, estado)
     git(root, "switch", "-q", origen)
-    r = subprocess.run(["git", "-C", str(root), "merge", "--no-ff", "-q", rama, "-m",
-                        f"Integra {nombre_meta(d.name, estado)} ({estado.get('resultado')})"], capture_output=True, text=True)
+    if previo:  # se deshizo antes: se vuelve a integrar revirtiendo esa reversión
+        r = subprocess.run(["git", "-C", str(root), "revert", "--no-edit", previo], capture_output=True, text=True)
+        if r.returncode == 0:
+            git(root, "commit", "-q", "--amend", "-m", f"Integra otra vez {nombre_meta(d.name, estado)} "
+                f"({estado.get('resultado')}){cuerpo}\n\nCiclico-reintegra: {rama}")
+    else:
+        r = subprocess.run(["git", "-C", str(root), "merge", "--no-ff", "-q", rama, "-m",
+                            f"Integra {nombre_meta(d.name, estado)} ({estado.get('resultado')}){cuerpo}"],
+                           capture_output=True, text=True)
     if r.returncode:
-        subprocess.run(["git", "-C", str(root), "merge", "--abort"], capture_output=True)
+        subprocess.run(["git", "-C", str(root), "revert" if previo else "merge", "--abort"], capture_output=True)
         git(root, "switch", "-q", rama)
         raise Parado(f"el merge choca con {origen} y quedó deshecho; resuélvelo a mano: {comando_fusion(estado)}")
     print(f"Integrado: {nombre_meta(d.name, estado)} · {rama} → {origen} ({git(root, 'rev-parse', '--short', 'HEAD').strip()}).")
+
+
+def cmd_deshacer(a) -> None:
+    """Revierte la integración de una meta con un commit propio en su origen (B13)."""
+    root = raiz_principal()
+    d, estado = meta_para_ver(root, a.meta)
+    exigir_fase(estado, "cerrado")
+    rama, origen = estado["rama"], estado["rama_origen"]
+    if not integrada(root, estado):
+        raise Parado(f"{rama} no está integrada en {origen}: no hay nada que deshacer")
+    if git(root, "status", "--porcelain").strip():
+        raise Parado("el árbol tiene cambios sin commit: guárdalos o descártalos antes de deshacer")
+    punta = git(root, "rev-parse", rama).strip()
+    merges = [l.split() for l in git(root, "log", origen, "--merges", "--format=%H %P").splitlines()]
+    m = next((x[0] for x in merges if punta in x[2:]), None)
+    if not m:
+        raise Parado(f"no encuentro el merge de {rama} en {origen} (¿se integró a mano o por avance rápido?)")
+    encima = [b for b in git(root, "branch", "--contains", m, "--format=%(refname:short)").split() if b != origen]
+    if encima and not a.aun_asi:
+        raise Parado(f"{', '.join(encima)} ya parte de esta integración: si se deshace, al integrar esas ramas su "
+                     "código llegaría sin esta base. Ciérralas o deséchalas antes, o repite con --aun-asi")
+    git(root, "switch", "-q", origen)
+    r = subprocess.run(["git", "-C", str(root), "revert", "-m", "1", "--no-edit", m], capture_output=True, text=True)
+    if r.returncode:
+        subprocess.run(["git", "-C", str(root), "revert", "--abort"], capture_output=True)
+        raise Parado(f"deshacer choca con lo que entró después a {origen} y quedó como estaba; a mano: "
+                     f"git switch {origen} && git revert -m 1 {m[:9]}")
+    git(root, "commit", "-q", "--amend", "-m", f"Deshace la integración de {nombre_meta(d.name, estado)}"
+        f"\n\nCiclico-deshace: {rama}")
+    corto = git(root, "rev-parse", "--short", "HEAD").strip()
+    git(root, "switch", "-q", rama)  # como antes de integrarla: la meta y su carpeta siguen a la vista
+    print(f"Deshecho: {nombre_meta(d.name, estado)} ya no está en {origen} ({corto}); quedas en {rama}. "
+          "Para volver a integrarla: ciclo.py fusionar")
 
 
 def cmd_estado(a) -> None:
@@ -1063,6 +1201,12 @@ def main(argv=None) -> int:
     s.add_argument("--no-abrir", action="store_true")
     s = sub.add_parser("fusionar")
     s.add_argument("meta", nargs="?")
+    s.add_argument("--con-bloqueantes", metavar="MOTIVO")
+    s = sub.add_parser("opciones")
+    s.add_argument("meta", nargs="?")
+    s = sub.add_parser("deshacer")
+    s.add_argument("meta", nargs="?")
+    s.add_argument("--aun-asi", action="store_true")
     if argv is None:
         argv = sys.argv[1:]
     if argv[:1] == ["nuevo"] and "--titulo" not in argv:

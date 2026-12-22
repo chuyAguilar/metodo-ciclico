@@ -12,6 +12,7 @@ Uno por bloque, del más grave al menos grave:
 - **Evidencia:** archivo:línea, el criterio que falla o el caso que lo rompe (entrada, lo esperado y lo obtenido).
 - **Por qué esa gravedad:** con la regla de abajo.
 - **Qué lo arreglaría:** una línea, sin escribir el código.
+- **¿Datos privados o una invariante?:** solo en bloqueantes: «sí» si expone datos privados o rompe una invariante declarada del proyecto (cítala), «no» si no.
 - **¿También en lo vigente?:** solo en bloqueantes y mayores: «sí» (con su archivo:línea en la rama), «no» (el candidato lo introdujo) o «no aplica» (toca código que lo vigente no tiene).
 
 ## La regla de gravedad (la misma para los tres críticos y el juez)

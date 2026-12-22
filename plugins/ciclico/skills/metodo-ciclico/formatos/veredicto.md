@@ -31,6 +31,7 @@ Reglas:
 
 - `ganador` es el finalista apto (sin vedados ni regresiones) de mayor puntaje que **mejora** lo vigente, según `ciclo.mejora` (ver `agents/juez.md`, paso 4); en empate, el más simple. Si ninguno mejora: `null`. `ciclo.py` lo recalcula y no registra ni integra un veredicto que no cuadre.
 - Un hallazgo con `"candidato": "vigente"` es un bloqueante o mayor de un finalista que **también** está en lo vigente; cuenta contra lo vigente al comparar y, si nadie gana, queda abierto en `estado.json`.
+- Un bloqueante que un crítico marcó «¿Datos privados o una invariante?: sí» lleva `"sensible": true`. Si queda abierto al cerrar y lo introdujo la meta, `ciclo.py fusionar` no lo integra nunca.
 - `hallazgos` lleva los de todos los finalistas, con su `candidato`. En el ciclo 0 (diagnóstico de la base) el candidato es `c0-h0` y `ganador` es `null`.
 - `descartes`: uno por cada candidato que no gana, con su lección para no repetirlo.
 - `recomendacion` = `escalar` solo con una causa externa o una contradicción que ningún cambio del código arregla; el conductor la manda confirmar a `investigador` antes de cerrar.

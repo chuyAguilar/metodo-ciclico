@@ -11,6 +11,7 @@ Registro de decisiones (ADR). **Aditivo:** un ADR nunca se reescribe; si se reem
 - ADR-005 · Nada se copia al proyecto, así que no hay actualización por huellas · 2026-12-21 · aceptado
 - ADR-006 · El ganador lo da `ciclo.mejora` y lo vigente se mide con el mismo rigor · 2026-12-22 · aceptado
 - ADR-007 · En un ciclo nadie lee fuera del proyecto salvo lo necesario para trabajar · 2026-12-22 · aceptado
+- ADR-008 · La pregunta del cierre la arma `ciclo.py` y una integración se deshace en un paso · 2026-12-22 · aceptado
 
 ---
 
@@ -69,4 +70,16 @@ Registro de decisiones (ADR). **Aditivo:** un ADR nunca se reescribe; si se reem
 **Decisión.** Mientras hay un ciclo abierto, el guardián niega a todos los papeles (conductor incluido) leer, con Read, Grep, Glob o una ruta escrita en un comando, cualquier cosa de la carpeta personal fuera del repo, salvo la carpeta del plugin y las de herramientas instaladas (`~/.local`, `~/.cache`, `~/.cargo`, `~/.nvm`…). Fuera de la carpeta personal (sistema y temporales) no restringe. Si el objetivo necesita otra carpeta, el analista la declara en `guardia.json` `leer_fuera` (ruta absoluta, sin patrones, nunca credenciales ni `~/.claude`), y queda congelada y a la vista del juez.
 
 **Consecuencias.** Cierra la lectura de carpetas ajenas por las herramientas y por rutas escritas; no la de un programa que las abra por dentro ni la de rutas armadas en variables (B1, la misma frontera). Para un cierre total hace falta el sandbox del sistema operativo (`sandbox` de Claude Code o un contenedor), que el README explica como opción.
+
+## ADR-008 · La pregunta del cierre la arma `ciclo.py` y una integración se deshace en un paso · 2026-12-22 · aceptado
+
+**Contexto.** Al cerrar Meta 003 del asistente (estancada, con una fuga de contraseñas abierta), el conductor no siguió la tabla de opciones de `SKILL.md`: ofreció las de «sin bloqueantes» y recomendó integrar. El autor siguió la recomendación y `fusionar`, que no miraba lo abierto, integró la fuga; encima se abrió otra meta. Sin supervisor, el autor no tiene cómo saber que la recomendación estaba mal (B11, B12, B13).
+
+**Decisión.**
+- `ciclo.py opciones` calcula la pregunta, las opciones, su orden, la recomendada, el porqué y qué pasa sin respuesta, a partir de `estado.json` y del diagnóstico de la base. El conductor las copia tal cual.
+- `fusionar` distingue los bloqueantes que la meta **introdujo** (no están en `veredictos/c0.json`) de los que ya traía el origen. Con uno introducido, lo recomendado es seguir en una meta nueva desde la rama, sin integrar; integrar pide `--con-bloqueantes "<motivo>"`, que queda en el commit. Con uno `sensible` (datos privados o una invariante, lo marcan los críticos y el juez), no se integra.
+- `ciclo.py deshacer` revierte la integración con un commit propio (`Ciclico-deshace: <rama>`), avisa si otra rama ya parte de ella, y `fusionar` la vuelve a integrar revirtiendo la reversión.
+- Si quedan solo menores, la recomendada es integrar y anotarlos, no otra meta (B9).
+
+**Consecuencias.** La recomendación sale de una regla con pruebas, no del criterio del conductor. Lo que no cubre: que el conductor ignore `opciones` (lo dice la skill, no lo impone el guardián, que se apaga al cerrar) o integre con `git` a mano; y que un crítico no marque `sensible` lo que sí lo es. Las elecciones quedan en los mensajes de commit, no en la bitácora.
 

@@ -299,13 +299,13 @@ class TestCiclo(Repo):
         self.assertEqual(out["rama_origen"], "main")
         self.assertEqual(out["meta"], "002-segunda")
 
-    def cerrada(self):
+    def cerrada(self, hallazgos=(), resultado="suficiente"):
         buena = self.copia("agent-a", CALC_BUENA)
         self.ok("medir", str(buena), "c1-h1")
-        self.veredicto(1, "c1-h1")
+        self.veredicto(1, "c1-h1", hallazgos)
         self.ok("integrar", str(buena), "c1-h1", "suma de verdad")
         self.ok("registrar", "1")
-        self.ok("cerrar", "suficiente")
+        self.ok("cerrar", resultado, *(["el motivo"] if resultado != "suficiente" else []))
         (self.d / "entrega.md").write_text("# Entrega\n\n" + "\n\n".join(ciclo.SECCIONES_ENTREGA) +
                                            "\n\n| Id | Criterio |\n| --- | --- |\n| A1 | <b>suma</b> |\n\n"
                                            f"- Evidencia: `ciclos/{self.d.name}/bitacora.md` [medido]\n")
@@ -336,6 +336,74 @@ class TestCiclo(Repo):
         self.assertEqual((self.root / "calc.py").read_text(), CALC_BUENA)
         self.assertIn("ya está integrada", self.parado("fusionar"))
         self.assertNotIn("git merge --no-ff", Path(self.ok("ver", "--no-abrir").split("Página: ")[1].strip()).read_text())
+
+    def opciones(self):
+        return json.loads(self.ok("opciones"))
+
+    def test_las_opciones_del_cierre_las_da_el_script(self):
+        self.cerrada()
+        o = self.opciones()
+        self.assertEqual([x["etiqueta"] for x in o["opciones"]], ["Integrar a main", "Ver la entrega", "Dejarlo en la rama"])
+        self.assertTrue(o["opciones"][0]["recomendada"])
+        self.assertTrue(all(x["consecuencia"] and x["deshacer"] for x in o["opciones"]))
+        self.assertIn("no se integra", o["sin_respuesta"])
+
+    def test_con_un_bloqueante_nuevo_lo_recomendado_es_no_integrar(self):
+        # el cierre real de Meta 003 del asistente: estancado con una fuga que la meta introdujo
+        self.cerrada([self.h("c1-h1", "fuga-x", "bloqueante"), self.h("c1-h1", "m0")], "estancado")
+        o = self.opciones()
+        etiquetas = [x["etiqueta"] for x in o["opciones"]]
+        self.assertEqual(etiquetas[0], "Arreglarlo en una meta nueva")
+        self.assertIn("Integrar de todos modos", etiquetas)
+        self.assertIn("fuga-x", o["por_que"])
+        self.assertIn("fuga-x", self.parado("fusionar"))
+        self.assertIn("--con-bloqueantes", self.parado("fusionar", "--con-bloqueantes", "corto"))
+        self.assertEqual(sh(self.root, "rev-parse", "main"), self.main0)
+        self.assertIn("Integrado", self.ok("fusionar", "--con-bloqueantes", "el bot todavía es simulado"))
+        cuerpo = sh(self.root, "log", "-1", "--format=%B")
+        self.assertIn("Con bloqueantes abiertos: fuga-x", cuerpo)
+        self.assertIn("Motivo: el bot todavía es simulado", cuerpo)
+
+    def test_un_bloqueante_sensible_no_se_integra_nunca(self):
+        self.cerrada([{**self.h("c1-h1", "fuga-x", "bloqueante"), "sensible": True}], "estancado")
+        o = self.opciones()
+        self.assertNotIn("fusionar", " ".join(x["accion"] for x in o["opciones"]))
+        self.assertIn("invariante", o["por_que"])
+        self.assertIn("datos privados", self.parado("fusionar", "--con-bloqueantes", "lo arreglo luego, de verdad"))
+        self.assertEqual(sh(self.root, "rev-parse", "main"), self.main0)
+
+    def test_un_bloqueante_que_ya_traia_el_origen_no_frena(self):
+        self.veredicto(0, None, [self.h("c0-h0", "fuga-vieja", "bloqueante")])
+        self.cerrada([self.h("c1-h1", "fuga-vieja", "bloqueante")], "estancado")
+        self.assertEqual(self.opciones()["bloqueantes_previos"], "fuga-vieja")
+        self.assertIn("Integrado", self.ok("fusionar"))
+
+    def test_solo_menores_abiertos_recomienda_integrar_sin_otra_meta(self):
+        self.cerrada([self.h("c1-h1", "nombre-feo", "menor")], "estancado")
+        o = self.opciones()
+        self.assertEqual(o["opciones"][0]["etiqueta"], "Integrar a main")
+        self.assertIn("BACKLOG", o["opciones"][0]["consecuencia"])
+
+    def test_deshacer_revierte_la_integracion_en_un_paso(self):
+        self.cerrada()
+        self.assertIn("no está integrada", self.parado("deshacer"))
+        self.ok("fusionar")
+        self.assertIn("Deshecho", self.ok("deshacer"))
+        self.assertEqual(sh(self.root, "diff", self.main0, "main", "--", "calc.py"), "")  # main como antes
+        self.assertIn("Deshace la integración de Meta 001", sh(self.root, "log", "-1", "main", "--format=%s"))
+        self.assertEqual(sh(self.root, "branch", "--show-current"), "ciclico/001-sumar")
+        self.assertIn("Integrar a main", self.opciones()["opciones"][0]["etiqueta"])  # ya no cuenta como integrada
+        self.assertIn("Integrado", self.ok("fusionar"))  # se vuelve a integrar
+        self.assertEqual((self.root / "calc.py").read_text(), CALC_BUENA)
+        self.assertIn("Integra otra vez", sh(self.root, "log", "-1", "--format=%s"))
+        self.assertIn("Deshecho", self.ok("deshacer"))
+
+    def test_deshacer_avisa_si_otra_rama_ya_parte_de_la_integracion(self):
+        self.cerrada()
+        self.ok("fusionar")
+        sh(self.root, "branch", "ciclico/002-encima")
+        self.assertIn("ciclico/002-encima", self.parado("deshacer"))
+        self.assertIn("Deshecho", self.ok("deshacer", "--aun-asi"))
 
     def test_fusionar_con_arbol_sucio_para(self):
         self.cerrada()

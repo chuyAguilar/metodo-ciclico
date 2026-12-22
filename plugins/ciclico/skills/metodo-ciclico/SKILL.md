@@ -117,20 +117,14 @@ Lo alegan el analista (contradicción o imposible), el estratega (`Parado: la ú
    ```
 
    Si el resultado es `bloqueado`, «Entregado» dice qué se intentó y «Queda abierto» explica el bloqueo en una línea.
-6. **La decisión, con una pregunta cerrada.** El autor no tiene que leer `entrega.md` para decidir. Con `AskUserQuestion`, una sola pregunta «¿Qué hago con Meta NNN · <título>?», con la recomendada primero y cada opción con su consecuencia en una línea:
+6. **La decisión, con una pregunta cerrada.** El autor no tiene que leer `entrega.md` ni saber qué conviene: las opciones las calcula `CICLO opciones` a partir de lo que quedó abierto. Te da un JSON con `pregunta`, `por_que` y `opciones` (cada una con `etiqueta`, `consecuencia`, `deshacer`, `accion`; la primera es la recomendada). Haz una sola `AskUserQuestion` con esa pregunta y **esas opciones tal cual, en ese orden**: la etiqueta, y como descripción la consecuencia y cómo se deshace. Agrega `por_que` en una línea antes de preguntar. No quites, agregues ni reordenes opciones, ni cambies la recomendada: si te parece mal, dilo en el resumen, y pregunta igual.
 
-   | Resultado | Opciones (en este orden) |
-   | --- | --- |
-   | `suficiente` | Integrar a `<origen>` (recomendada) · Ver la entrega en el navegador · Dejarlo en la rama |
-   | `estancado` o `agotado`, sin bloqueantes abiertos | Integrar lo logrado y seguir con lo abierto en una meta nueva (recomendada si el marcador mejoró) · Integrar lo logrado y dejar lo abierto en el BACKLOG · Ver la entrega en el navegador · Dejarlo en la rama |
-   | `estancado` o `agotado`, con bloqueantes | Ver la entrega en el navegador (recomendada) · Integrar de todos modos · Dejarlo en la rama |
-   | `bloqueado` | Hasta tres opciones del bloqueo (de `bloqueos/<n>.md`, la recomendada primero), cada una como «Abrir una meta nueva con la opción X» · Ver la entrega en el navegador |
+   Haz **solo** lo que el autor eligió, según su `accion`:
+   - `fusionar`: `CICLO fusionar`. `fusionar --con-bloqueantes`: pídele al autor el motivo en una línea (otra pregunta, con «Otro» para escribirlo) y `CICLO fusionar --con-bloqueantes "<motivo>"`. Si `fusionar` para, díselo con lo que dijo y no lo rodees: **nunca integres con `git merge` a mano**.
+   - `ver`: `CICLO ver` (la abre en el navegador; el árbol sigue limpio). Después vuelve a hacer la misma pregunta sin la opción «Ver».
+   - `fusionar y meta-nueva`: `CICLO fusionar` y, si integró, lo de `meta-nueva`.
+   - `meta-nueva`: empieza en §0 con una meta literal que nombre lo abierto (el B<n> del BACKLOG o la opción del bloqueo). No hace falta integrar antes: `nuevo` parte de la rama de la meta cerrada y conserva su origen, y al integrar la meta nueva entra todo junto.
+   - `deshacer`: `CICLO deshacer`. Si avisa que otra rama ya parte de la integración, díselo al autor y no uses `--aun-asi` sin que lo elija.
+   - `nada`: termina con una línea que diga en qué rama quedó.
 
-   Haz **solo** lo que el autor eligió:
-   - *Integrar:* `CICLO fusionar`. Si para (árbol sucio, conflicto), díselo con el comando que dio y no lo rodees.
-   - *Ver la entrega:* `CICLO ver` (la abre en el navegador; sale del repo, el árbol sigue limpio). Después vuelve a hacer la misma pregunta sin la opción «Ver».
-   - *Integrar y seguir:* `CICLO fusionar` y, si integró, lo de *Meta nueva*.
-   - *Meta nueva:* empieza en §0 con una meta literal que nombre el B<n> del BACKLOG o la opción del bloqueo elegida. No hace falta integrar antes: `nuevo` toma el origen de la meta cerrada.
-   - *Dejarlo:* termina con una línea que diga en qué rama quedó.
-
-   Sin `AskUserQuestion` (`claude -p`) o si el autor no contesta: no integres nada. Termina con «Para verlo: `CICLO ver` · Para integrarlo (lo decides tú): `CICLO fusionar`», con la ruta real de `ciclo.py` en lugar de `CICLO`.
+   Sin `AskUserQuestion` (`claude -p`) o si el autor no contesta: no integres nada (es el `sin_respuesta` de `opciones`). Termina con «Para verlo: `CICLO ver` · Para integrarlo (lo decides tú): `CICLO fusionar`», con la ruta real de `ciclo.py` en lugar de `CICLO`.
