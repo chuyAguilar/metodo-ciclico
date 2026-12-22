@@ -94,6 +94,19 @@ class TestCiclos(Base):
         self.niega("Read", {"file_path": "secretos/llave.txt"}, "ejecutor", cwd=c)
         self.deja("Read", {"file_path": str(self.root / "pruebas/aceptacion/test_a.py")}, "ejecutor", cwd=c)
 
+    def test_prohibidos_con_patrones(self):
+        g = json.loads((self.d / "guardia.json").read_text())
+        g["prohibidos"] = [".env", ".env.*", "!.env.example", "*.sqlite"]
+        (self.d / "guardia.json").write_text(json.dumps(g))
+        c = self.copia("agent-e")
+        self.niega("Read", {"file_path": str(self.root / ".env.local")}, "ejecutor", cwd=c)
+        self.niega("Read", {"file_path": "datos/agenda.sqlite"}, "juez")
+        self.niega("Write", self.w(c / "datos" / "x.sqlite"), "ejecutor", cwd=c)
+        self.deja("Write", self.w(c / ".env.example"), "ejecutor", cwd=c)
+        self.niega("Bash", {"command": "cat .env"}, "ejecutor", cwd=c)
+        self.niega("Bash", {"command": f"sqlite3 {c}/datos/agenda.sqlite .tables"}, "ejecutor", cwd=c)
+        self.deja("Bash", {"command": "cat .env.example && python3 -m unittest"}, "ejecutor", cwd=c)
+
     def test_git_de_solo_lectura(self):
         self.deja("Bash", {"command": "git --no-optional-locks status --short"})
         self.deja("Bash", {"command": "git log --oneline -3 && git diff --stat"})

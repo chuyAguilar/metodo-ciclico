@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import fnmatch
 import json
 import os
 import re
@@ -86,17 +87,30 @@ def rel(ruta: str) -> str:
     return ruta
 
 
+def _una(ruta: str, regla: str) -> bool:
+    base = regla.rstrip("/")
+    if any(c in base for c in "*?["):  # patrón: contra la ruta, su nombre o cualquier carpeta que la contiene
+        partes = ruta.rstrip("/").split("/")
+        for i in range(1, len(partes) + 1):
+            tramo = "/".join(partes[:i])
+            if fnmatch.fnmatchcase(tramo, base) or fnmatch.fnmatchcase(partes[i - 1], base):
+                return True
+        return False
+    return ruta.rstrip("/") == base or ruta.startswith(base + "/")
+
+
 def coincide(ruta: str, reglas) -> bool:
-    """`ruta` (relativa) cae en alguna regla: un archivo exacto o una carpeta terminada en «/»."""
+    """`ruta` (relativa) cae en las reglas: un archivo exacto, una carpeta terminada en «/» o un patrón
+    (`*.sqlite`, `.env.*`). Una regla con «!» delante exceptúa (`!.env.example`); como en .gitignore, gana la última."""
     ruta = rel(ruta)
+    res = False
     for r in reglas or ():
-        r = rel(r)
-        if not r:
-            continue
-        base = r.rstrip("/")
-        if ruta == base or ruta.startswith(base + "/"):
-            return True
-    return False
+        r = rel(str(r))
+        neg = r.startswith("!")
+        r = r[1:] if neg else r
+        if r and _una(ruta, r):
+            res = not neg
+    return res
 
 
 def leer_json(p: Path):
@@ -317,6 +331,10 @@ def errores_guardia(g: dict) -> list[str]:
     for clave in ("congelados", "prohibidos", "fuera_de_alcance", "enlazar"):
         if not isinstance(g.get(clave, []), list):
             e.append(f"{clave} tiene que ser una lista")
+    for clave in ("congelados", "enlazar"):
+        if any(any(c in str(x) for c in "*?[!") for x in g.get(clave) or []):
+            falla_patron = f"{clave} lleva rutas exactas, sin patrones ni «!» (se restauran o enlazan una por una)"
+            e.append(falla_patron)
     if not g.get("congelados"):
         e.append("congelados está vacío: las pruebas de aceptación tienen que quedar congeladas")
     med = g.get("medicion")

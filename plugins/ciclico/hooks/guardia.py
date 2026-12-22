@@ -162,9 +162,15 @@ def trozos(comando: str) -> list[str]:
 def decidir_comando(papel, comando: str, cwd, root, meta, fase, guardia) -> str | None:
     r = reglas(guardia, meta)
     bajo = comando.replace("\\", "/")
-    for p in r["prohibidos"]:
-        if p and p.rstrip("/") in bajo:
-            return f"el comando nombra {p}, prohibido en el contrato"
+    for token in re.split(r"[\s'\"=<>|;&()`]+", bajo):
+        if not token:
+            continue
+        a = ruta_absoluta(token, cwd) if token.startswith(("/", "~")) else None
+        relativas = [token]
+        if a is not None:
+            relativas += [x for x in (relativa(a, root), relativa(a, copia_de(cwd, root) or root)) if x]
+        if any(ciclo.coincide(x, r["prohibidos"]) for x in relativas):
+            return f"el comando nombra {token}, prohibido en el contrato"
     if ".ocultas" in bajo and not (papel == "autor-pruebas" and fase == "contrato"):
         return "el comando nombra las pruebas ocultas"
     if re.search(r"estado\.json|guardia\.json", bajo) and not re.search(r"ciclo\.py", bajo):

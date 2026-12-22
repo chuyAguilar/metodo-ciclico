@@ -318,6 +318,19 @@ class TestDecidir(unittest.TestCase):
         self.assertTrue(ciclo.coincide(".env", [".env"]))
         self.assertFalse(ciclo.coincide(".envrc", [".env"]))
 
+    def test_coincide_patrones_y_excepciones(self):
+        reglas = [".env", ".env.*", "!.env.example", "*.sqlite", "exports/"]
+        self.assertTrue(ciclo.coincide(".env.local", reglas))
+        self.assertFalse(ciclo.coincide(".env.example", reglas))
+        self.assertTrue(ciclo.coincide("datos/agenda.sqlite", reglas))
+        self.assertTrue(ciclo.coincide("exports/chat.txt", reglas))
+        self.assertFalse(ciclo.coincide("src/sqlite_util.py", reglas))
+        self.assertTrue(ciclo.coincide("a/b/c.db", ["*.db"]))
+
+    def test_congelados_sin_patrones(self):
+        g = {"intensidad": "M", "congelados": ["pruebas/*.py"], "medicion": [], "presupuesto": {}}
+        self.assertTrue(any("sin patrones" in e for e in ciclo.errores_guardia(g)))
+
 
 if __name__ == "__main__":
     unittest.main()
