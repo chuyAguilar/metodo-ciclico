@@ -35,7 +35,7 @@ COMANDOS = ("Bash", "PowerShell")
 LANZAR = ("Agent", "Task")
 PAPELES = ("conductor", "analista", "autor-pruebas", "explorador", "estratega", "ejecutor", "verificador",
            "critico-correccion", "critico-diseno", "critico-integridad", "juez", "investigador", "relator")
-GIT_LECTURA = {"archive", "status", "log", "diff", "show", "rev-parse", "ls-files", "ls-tree", "blame", "grep", "describe",
+GIT_LECTURA = {"archive", "check-ignore", "status", "log", "diff", "show", "rev-parse", "ls-files", "ls-tree", "blame", "grep", "describe",
                "shortlog", "cat-file", "merge-base", "rev-list", "name-rev", "for-each-ref", "help", "version"}
 CICLO_POR_PAPEL = {"conductor": None, "verificador": {"medir", "estado", "ranking"}, "ejecutor": {"enlazar", "estado"}}
 ESCRIBE_PROGRAMAS = re.compile(r"(^|[\s;&|(])(rm|mv|cp|touch|mkdir|rmdir|tee|truncate|ln|chmod|chown|install|dd|"
@@ -194,6 +194,9 @@ def decidir_comando(papel, comando: str, cwd, root, meta, fase, guardia) -> str 
                 pass
             elif verbo in ("worktree", "stash") and re.match(r"\s*list\b", resto):
                 pass
+            elif verbo == "apply" and papel == "ejecutor" and copia_de(cwd, root) is not None \
+                    and not re.search(r"--index|--cached", resto):
+                pass  # partir de un intento descartado: solo toca su copia, y medir ve si tocó lo vedado
             elif verbo not in GIT_LECTURA:
                 return f"git {verbo}: en un ciclo git es de solo lectura; commits e integración los hace ciclo.py"
         m = INVOCA_CICLO.search(t)

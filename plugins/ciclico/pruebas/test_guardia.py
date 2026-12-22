@@ -149,6 +149,11 @@ class TestCiclos(Base):
         self.niega("Write", self.w(Path.home() / "no-existe-ciclico" / "x.py"), "ejecutor", cwd=c)
         self.deja("Bash", {"command": "d=$(mktemp -d); cd $d && printf 'a,1' > a.csv"}, "analista")
         self.niega("Bash", {"command": "printf 'a' > nota.txt"}, "analista")
+        self.deja("Bash", {"command": "git check-ignore -v .ocultas"}, "autor-pruebas")
+        self.deja("Bash", {"command": f"git apply {self.d}/intentos/c1-h2.patch && git status --short"}, "ejecutor",
+                  cwd=c)
+        self.niega("Bash", {"command": "git apply --index x.patch"}, "ejecutor", cwd=c)
+        self.niega("Bash", {"command": "git apply x.patch"}, "estratega")
 
     def test_lanzamientos(self):
         self.niega("Agent", {"subagent_type": "ciclico:ejecutor", "prompt": "x"})
