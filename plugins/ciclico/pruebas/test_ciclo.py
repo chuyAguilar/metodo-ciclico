@@ -248,6 +248,11 @@ class TestCiclo(Repo):
         self.veredicto(1, None)
         self.assertIn("sin descartar", self.parado("registrar", "1"))
 
+    def test_descartar_copia_que_ya_no_existe(self):
+        c = self.root / ".claude" / "worktrees" / "agent-borrada"
+        self.assertIn("sin cambios", self.ok("descartar", str(c), "c1-h1"))
+        self.assertIn("c1-h1", (self.d / "descartados.md").read_text())
+
     def test_bloqueo_sin_confirmar_no_cierra(self):
         self.assertIn("investigador", self.parado("cerrar", "bloqueado"))
         self.assertIn("siguiente", self.parado("cerrar", "suficiente"))

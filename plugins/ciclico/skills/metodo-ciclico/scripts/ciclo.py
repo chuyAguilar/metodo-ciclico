@@ -594,10 +594,14 @@ def cmd_descartar(a) -> None:
     if not m_id:
         raise Parado("el id es cN-hK")
     n = int(m_id.group(1))
-    copia = copia_valida(root, a.copia)
-    arbol, padre = arbol_de(copia)
-    sha = commit_de(root, arbol, padre, f"descartado {a.id}")
-    diff = git(root, "diff", padre, sha)
+    c = Path(a.copia).resolve()
+    if not es_copia(root, c):
+        raise Parado(f"«{a.copia}» no es una copia de .claude/worktrees/ de este repo")
+    diff = ""
+    if c.is_dir():  # una copia sin cambios puede no existir ya: Claude Code la borra sola
+        arbol, padre = arbol_de(c)
+        diff = git(root, "diff", padre, commit_de(root, arbol, padre, f"descartado {a.id}"))
+    copia = c
     if diff:
         (d / "intentos").mkdir(exist_ok=True)
         (d / "intentos" / f"{a.id}.patch").write_text(diff + "\n", encoding="utf-8")
@@ -610,7 +614,8 @@ def cmd_descartar(a) -> None:
         h.write(f"- **{a.id} · {titulo}** · {hoy()} · por qué: {nota.get('por_que', 'sin motivo registrado')} · "
                 f"lección: {nota.get('leccion', 'sin lección registrada')}"
                 f"{f' · intento: intentos/{a.id}.patch' if diff else ''}\n")
-    borrar_copia(root, copia)
+    if copia.exists():
+        borrar_copia(root, copia)
     print(f"Descartado: {a.id} · {'patch guardado' if diff else 'sin cambios'}")
 
 
