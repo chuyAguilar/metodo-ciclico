@@ -8,7 +8,7 @@
 
 ## Índice de lo abierto
 
-*Alta: 0 · Media: 9 · Baja: 1.*
+*Alta: 2 · Media: 11 · Baja: 1.*
 
 - B1 · El guardián no ve lo que escribe un programa por dentro · media
 - B2 · Sin probar en Windows · media
@@ -20,6 +20,10 @@
 - B8 · Cada menor se vuelve una entrada del BACKLOG del proyecto · media
 - B9 · Al cerrar recomienda una meta nueva para lo que es solo pulido · media
 - B10 · El autor no se entera cuando una meta pregunta, cierra o se atora · media
+- B11 · Las opciones del cierre las arma el conductor y recomendó integrar una fuga · alta
+- B12 · `fusionar` integra con bloqueantes abiertos sin frenar ni avisar · alta
+- B13 · Una mala elección del autor no se deshace con un paso · media
+- B14 · El contrato puede exigir algo que los permisos del proyecto impiden · media
 
 ## Abiertos
 
@@ -96,4 +100,32 @@
 - Por qué queda: avisar al cerrar o al preguntar es fácil (una notificación del conductor); detectar que la sesión se paró no se puede desde la propia sesión.
 - De dónde viene: la prueba real del 2026-12-22 (S0, la meta corta y S1), vigiladas desde fuera.
 - Qué haría falta: que el conductor mande una notificación de escritorio al preguntar y al cerrar, y un `ciclo.py vigia` (o una línea en el README) para quien quiera saber si una meta lleva mucho sin moverse.
+
+### B11 · Las opciones del cierre las arma el conductor y recomendó integrar una fuga · alta
+
+- Qué es: al cerrar Meta 003 (S1 del asistente) como estancada con un bloqueante abierto (una contraseña dentro de una pregunta pasa el filtro), la skill manda «Ver la entrega (recomendada) · Integrar de todos modos · Dejarlo en la rama». El conductor ofreció la fila de «sin bloqueantes» y recomendó «Integrar y nueva meta». El autor siguió la recomendación y la fuga quedó en `main`.
+- Por qué queda: el autor pidió no cambiar el método hasta el siguiente experimento; se diseña y se prueba junto con B12 y B13.
+- De dónde viene: `asistente-personal`, cierre de `ciclos/003-nucleo-ingesta-telegram/` (2026-12-22), sesión del conductor.
+- Qué haría falta: que las opciones, su orden, la recomendada y el porqué los dé `ciclo.py opciones` a partir de `estado.json` (resultado, bloqueantes y mayores abiertos, si afectan al pedido o a una invariante) y que el conductor las copie tal cual. Cada opción con su consecuencia y cómo se deshace. Sin respuesta (o sin `AskUserQuestion`), lo seguro: dejarlo en la rama. Sin autor que mire, la recomendación tiene que poder seguirse a ciegas.
+
+### B12 · `fusionar` integra con bloqueantes abiertos sin frenar ni avisar · alta
+
+- Qué es: `ciclo.py fusionar` revisa el árbol limpio y los conflictos, pero no `hallazgos_vigentes`. Integró Meta 003 con un bloqueante de privacidad.
+- Por qué queda: va con B11.
+- De dónde viene: el mismo cierre (commit `42417d3` del asistente).
+- Qué haría falta: con bloqueantes abiertos, `fusionar` se niega salvo `--con-bloqueantes "<por qué>"`, que deja el motivo en el commit y en la bitácora; un bloqueante que expone datos privados o rompe una invariante no se integra ni con la bandera.
+
+### B13 · Una mala elección del autor no se deshace con un paso · media
+
+- Qué es: integrar es un merge en la rama de origen; deshacerlo pide saber git (`git revert -m 1`) y, si ya se abrió otra meta encima, se complica. Una elección equivocada se vuelve una cascada.
+- Por qué queda: va con B11.
+- De dónde viene: Meta 003 integrada y Meta 004 abierta encima, el mismo día.
+- Qué haría falta: `ciclo.py deshacer <meta>`, que revierte la integración con un commit propio si nada la usa todavía, y que cada opción del cierre diga si se puede deshacer y cómo. Las decisiones del autor quedan en la bitácora («Decisiones del autor») para auditarlas.
+
+### B14 · El contrato puede exigir algo que los permisos del proyecto impiden · media
+
+- Qué es: en Meta 003 el criterio A9 pedía `.env.example`, pero `Read(.env.*)` en `.claude/settings.json` del proyecto lo bloquea para todos los agentes. Nadie podía crearlo; en el ciclo 1 el conductor tuvo que hacer una segunda pregunta y el autor copiar el archivo con `!`. Sin supervisor, la meta se habría parado ahí.
+- Por qué queda: hay que ver qué permisos de Claude Code puede leer `ciclo.py` de forma fiable (proyecto, local, usuario).
+- De dónde viene: `ciclos/003-nucleo-ingesta-telegram/`, ciclo 1.
+- Qué haría falta: que el analista lea las reglas `permissions.deny` del proyecto y `congelar` compruebe que ninguna ruta que exige un criterio choca con ellas (fnmatch sobre las reglas `Read(...)`/`Edit(...)`); si choca, se resuelve antes de congelar (otro nombre, o una pregunta en la única ronda permitida).
 
