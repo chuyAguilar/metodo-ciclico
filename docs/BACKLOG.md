@@ -8,7 +8,7 @@
 
 ## Índice de lo abierto
 
-*Alta: 0 · Media: 9 · Baja: 1.*
+*Alta: 0 · Media: 11 · Baja: 1.*
 
 - B1 · El guardián no ve lo que escribe un programa por dentro · media
 - B2 · Sin probar en Windows · media
@@ -20,6 +20,8 @@
 - B8 · Cada menor se vuelve una entrada del BACKLOG del proyecto · media
 - B10 · El autor no se entera cuando una meta pregunta, cierra o se atora · media
 - B14 · El contrato puede exigir algo que los permisos del proyecto impiden · media
+- B15 · Las ocultas reveladas no corren desde donde quedan · media
+- B16 · Las ocultas salen del mismo contrato y no prueban fuera de su vocabulario · media
 
 ## Abiertos
 
@@ -96,4 +98,18 @@
 - Por qué queda: hay que ver qué permisos de Claude Code puede leer `ciclo.py` de forma fiable (proyecto, local, usuario).
 - De dónde viene: `ciclos/003-nucleo-ingesta-telegram/`, ciclo 1.
 - Qué haría falta: que el analista lea las reglas `permissions.deny` del proyecto y `congelar` compruebe que ninguna ruta que exige un criterio choca con ellas (fnmatch sobre las reglas `Read(...)`/`Edit(...)`); si choca, se resuelve antes de congelar (otro nombre, o una pregunta en la única ronda permitida).
+
+### B15 · Las ocultas reveladas no corren desde donde quedan · media
+
+- Qué es: `cerrar` mueve las ocultas a `ciclos/<meta>/ocultas/`, pero se escriben pensando en `ocultas_destino` (`pruebas/ocultas/`): calculan rutas desde su propia carpeta e importan dobles de `pruebas/aceptacion/`. Para usarlas como regresión en la meta siguiente, el analista tuvo que poner `PYTHONPATH=pruebas/aceptacion` y deseleccionar una prueba que buscaba `datos/` en `ciclos/datos/`.
+- Por qué queda: hay que decidir si se revelan en `ocultas_destino` o si `autor-pruebas` las escribe para correr desde cualquier carpeta.
+- De dónde viene: `asistente-personal`, R4 de las metas 004 y 005 (`test_oc_s1_arnes.py::test_el_dataset_generado_es_valido_y_cubre_las_filas`), revisado en una copia limpia de `main` (2026-12-22).
+- Qué haría falta: que `cerrar` compruebe que las ocultas reveladas pasan desde su carpeta final igual que al medir (si no, avisa) y que `autor-pruebas` resuelva rutas desde la raíz del repo, no desde `__file__`.
+
+### B16 · Las ocultas salen del mismo contrato y no prueban fuera de su vocabulario · media
+
+- Qué es: las ocultas las escribe `autor-pruebas` a partir del mismo contrato que ven los ejecutores, así que comparten su vocabulario. Tras la Meta 005 · Un mensaje que nombra la contraseña y trae algo con forma de secreto nunca pasa (8/8, 23 ocultas en verde), una prueba propia con 18 frases fuera de ese vocabulario encontró 2 contraseñas que pasan («la contra del wifi es GatoAzul7», «pass: Hunter2») y un falso positivo («La clave del éxito es la constancia, 2026 será mejor» se descarta como código).
+- Por qué queda: hace falta un papel o un paso que pruebe el objetivo y no la letra del contrato, sin que se vuelva un criterio movible.
+- De dónde viene: `asistente-personal`, `main` en `2997e73`, `src/asistente/gate.py` (2026-12-22).
+- Qué haría falta: en la entrega, una sonda adversarial con entradas que el contrato no nombra (sinónimos, abreviaturas, otro orden), escrita sin ver las pruebas; lo que encuentre va a «Queda abierto» con su gravedad y no cambia el resultado de la meta ya medida.
 
