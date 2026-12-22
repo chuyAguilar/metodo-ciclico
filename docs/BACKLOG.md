@@ -4,18 +4,22 @@
 
 **Prioridades:** alta (puede dar un resultado equivocado o impide usarlo), media (mejora clara sin riesgo), baja (espera datos o solo si estorba). Cada entrada dice qué es, por qué queda, de dónde viene y qué haría falta.
 
-Última actualización: 2026-12-21.
+Última actualización: 2026-12-22.
 
 ## Índice de lo abierto
 
-*Alta: 0 · Media: 4 · Baja: 2.*
+*Alta: 0 · Media: 9 · Baja: 1.*
 
 - B1 · El guardián no ve lo que escribe un programa por dentro · media
 - B2 · Sin probar en Windows · media
 - B3 · Las firmas de los hallazgos dependen de que el juez las repita igual · media
 - B4 · Un proyecto no puede ajustar los papeles · baja
-- B5 · El costo de cada ciclo no queda registrado · baja
+- B5 · El costo de cada ciclo no queda registrado · media
 - B6 · No encadena varias metas de una hoja de ruta · media
+- B7 · El analista promete en el contrato más de lo que pidió el autor · media
+- B8 · Cada menor se vuelve una entrada del BACKLOG del proyecto · media
+- B9 · Al cerrar recomienda una meta nueva para lo que es solo pulido · media
+- B10 · El autor no se entera cuando una meta pregunta, cierra o se atora · media
 
 ## Abiertos
 
@@ -47,11 +51,11 @@
 - De dónde viene: ADR-005.
 - Qué haría falta: si aparece el caso, un `ciclos/AJUSTES.md` opcional que la skill pase a cada papel.
 
-### B5 · El costo de cada ciclo no queda registrado · baja
+### B5 · El costo de cada ciclo no queda registrado · media
 
 - Qué es: la bitácora dice qué pasó en cada ciclo, pero no cuántos tokens ni dólares costó.
 - Por qué queda: el conductor no ve el costo de sus subagentes desde dentro de la sesión.
-- De dónde viene: los escenarios (el costo se leyó del registro de `claude -p`).
+- De dónde viene: los escenarios (el costo se leyó del registro de `claude -p`). Sube a media el 2026-12-22: en la prueba real (S1 con intensidad L, hasta 8 ciclos, sin tope en dólares en modo interactivo) nadie sabe cuánto lleva gastado; para confiar sin vigilar hace falta verlo y poder ponerle tope.
 - Qué haría falta: un hook `SubagentStop` que anote el uso por papel en `ciclos/<meta>/costos.jsonl`.
 
 ### B6 · No encadena varias metas de una hoja de ruta · media
@@ -64,3 +68,32 @@
 ## Cerrados
 
 *Ninguno todavía.*
+
+### B7 · El analista promete en el contrato más de lo que pidió el autor · media
+
+- Qué es: en S0 del asistente, el contrato añadió «con código 2 nunca queda un pase» (§6), que el pedido no decía. Un hallazgo contra esa promesa fue mayor, dejó la meta «estancada» y originó una meta corta solo para eso.
+- Por qué queda: no siempre es malo (a veces la promesa es la forma medible de lo pedido) y una regla mal hecha recortaría contratos buenos.
+- De dónde viene: `asistente-personal`, `ciclos/001-fundaciones-evals/` (contrato §6, veredictos c1 y c2).
+- Qué haría falta: que el contrato marque cada promesa como «del pedido», «de las invariantes» o «del analista», y que un hallazgo contra una promesa solo del analista no pase de menor salvo que el juez muestre que afecta al pedido.
+
+### B8 · Cada menor se vuelve una entrada del BACKLOG del proyecto · media
+
+- Qué es: S0 dejó 15 entradas, la meta corta 2 más y el ciclo 2 de S1 ya junta 20 menores. Un BACKLOG que crece así deja de leerse y el autor pierde la confianza en él.
+- Por qué queda: hace falta ver el cierre de S1 para saber cuántas llegan y cómo se agrupan.
+- De dónde viene: `asistente-personal/docs/BACKLOG.md` tras las metas 001 y 002; `ciclos/003-nucleo-ingesta-telegram/bitacora.md`.
+- Qué haría falta: que el juez agrupe los menores por tema y marque cuáles valen una entrada; los demás quedan solo en la entrega. Un tope por meta (p. ej. 5) y el resto en una sola entrada «Detalles menores de Meta NNN».
+
+### B9 · Al cerrar recomienda una meta nueva para lo que es solo pulido · media
+
+- Qué es: S0 recomendó una meta corta para un defecto del instrumento de medición (el reporte del arnés), que no cambia lo que se entrega: el método mide con el código de salida. El autor gastó una meta en pulido antes de llegar al producto.
+- Por qué queda: hace falta distinguir «afecta a lo que pidió el autor» de «afecta a una herramienta interna», y eso hoy no está en los hallazgos.
+- De dónde viene: `asistente-personal`, cierre de `ciclos/001-fundaciones-evals/`; meta 002.
+- Qué haría falta: un campo `afecta_al_pedido` en los hallazgos abiertos; la opción «seguir con lo abierto en una meta nueva» solo es la recomendada si alguno lo afecta; si no, la recomendada es integrar y dejarlo en el BACKLOG para la siguiente meta del producto.
+
+### B10 · El autor no se entera cuando una meta pregunta, cierra o se atora · media
+
+- Qué es: la única pregunta del contrato y la del cierre esperan en una terminal que quizá nadie mira; una sesión parada (límite de uso, error) tampoco avisa. En la prueba real hizo falta un vigía externo.
+- Por qué queda: avisar al cerrar o al preguntar es fácil (una notificación del conductor); detectar que la sesión se paró no se puede desde la propia sesión.
+- De dónde viene: la prueba real del 2026-12-22 (S0, la meta corta y S1), vigiladas desde fuera.
+- Qué haría falta: que el conductor mande una notificación de escritorio al preguntar y al cerrar, y un `ciclo.py vigia` (o una línea en el README) para quien quiera saber si una meta lleva mucho sin moverse.
+

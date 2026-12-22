@@ -36,7 +36,7 @@ import tempfile
 import time
 from pathlib import Path
 
-VERSION = "0.3.0"  # la misma que plugins/ciclico/.claude-plugin/plugin.json (scripts/validar.py lo comprueba)
+VERSION = "0.4.0"  # la misma que plugins/ciclico/.claude-plugin/plugin.json (scripts/validar.py lo comprueba)
 AQUI = Path(__file__).resolve().parent
 FORMATOS = AQUI.parent / "formatos"
 FASES = ("contrato", "ciclos", "entrega", "cerrado")
@@ -304,6 +304,66 @@ def medir_commit(root: Path, d: Path, estado: dict, guardia: dict, sha: str, des
 
 def puntaje(pasa: int, bloq: int, mayor: int) -> list:
     return [pasa, -bloq, -mayor]
+
+
+def graves(hs) -> list:
+    return [{k: h[k] for k in ("firma", "gravedad", "resumen")} for h in hs if h["gravedad"] != "menor"]
+
+
+def vigente_ajustado(estado: dict, v: dict) -> tuple[list, list]:
+    """Lo vigente con lo que los críticos de este ciclo hallaron también en él (candidato «vigente»): así se compara
+    con el mismo rigor que a los candidatos, y no gana quien fue revisado con menos ojos."""
+    hs = {h["firma"]: h for h in estado.get("hallazgos_vigentes") or []}
+    for h in graves(hallazgos_de(v, "vigente")):
+        hs.setdefault(h["firma"], h)
+    lista = list(hs.values())
+    base = estado.get("puntaje_vigente") or [0, -DESCONOCIDO, -DESCONOCIDO]
+    if -base[1] == DESCONOCIDO and not lista and not estado.get("hallazgos_vigentes"):
+        return lista, base  # la base sin diagnóstico sigue sin medir
+    return lista, puntaje(base[0], cuenta(lista, "bloqueante"), cuenta(lista, "mayor"))
+
+
+def mejora(pasa: int, hs: list, vigente: list) -> str | None:
+    """La única regla de quién puede entrar (la cita el juez). None si mejora; si no, el porqué."""
+    nuevo = puntaje(pasa, cuenta(hs, "bloqueante"), cuenta(hs, "mayor"))
+    if cuenta(hs, "bloqueante") and pasa <= vigente[0] and -vigente[1] == DESCONOCIDO:
+        return "trae bloqueantes y no pasa más criterios que una base sin diagnóstico"
+    if nuevo <= vigente:
+        return f"no mejora lo vigente: {nuevo} frente a {vigente} (criterios que pasan, −bloqueantes, −mayores)"
+    return None
+
+
+def finalistas(d: Path, n: int) -> list[str]:
+    return sorted({p.name.rsplit("-", 1)[0] for p in (d / "criticas").glob(f"c{n}-h*-*.md")})
+
+
+def errores_ganador(d: Path, n: int, v: dict, estado: dict) -> list[str]:
+    """El ganador lo decide el número: el finalista apto que más mejora lo vigente (empate: el que elija el juez)."""
+    if n == 0:
+        return []
+    _, vig = vigente_ajustado(estado, v)
+    mejores, puntos = [], {}
+    for cid in finalistas(d, n):
+        f = d / "candidatos" / cid / "marcador.json"
+        if not f.exists():
+            continue
+        m = leer_json(f)
+        if m["vedados"] or m["regresiones"]:
+            continue
+        hs = hallazgos_de(v, cid)
+        if mejora(m["pasa"], hs, vig) is None:
+            puntos[cid] = puntaje(m["pasa"], cuenta(hs, "bloqueante"), cuenta(hs, "mayor"))
+    if puntos:
+        tope = max(puntos.values())
+        mejores = sorted(k for k, p in puntos.items() if p == tope)
+    g = v.get("ganador")
+    if g is None and mejores:
+        return [f"ganador null, pero {', '.join(mejores)} mejora lo vigente ({tope} frente a {vig}); "
+                "el juez tiene que elegirlo (la regla es ciclo.mejora, no otra)"]
+    if g is not None and g not in mejores:
+        return [f"el ganador {g} no es el que más mejora lo vigente "
+                f"({'ninguno mejora' if not mejores else ', '.join(mejores) + ' con ' + str(tope)})"]
+    return []
 
 
 def hallazgos_de(veredicto: dict, candidato: str) -> list:
@@ -621,6 +681,21 @@ def cmd_ranking(a) -> None:
               f"{lineas} líneas")
 
 
+def cmd_revisar(a) -> None:
+    """Valida el veredicto del ciclo N antes de tocar ninguna copia: formato y que el ganador sea el que da la regla."""
+    root, d, estado, _ = cargar()
+    exigir_fase(estado, "ciclos")
+    fv = d / "veredictos" / f"c{a.n}.json"
+    if not fv.exists():
+        raise Parado(f"falta veredictos/c{a.n}.json")
+    v = leer_json(fv)
+    errs = errores_veredicto(v, a.n) or errores_ganador(d, a.n, v, estado)
+    if errs:
+        raise Parado("el veredicto no sigue la regla: " + "; ".join(errs) + " (vuelve a lanzar al juez con esto)")
+    _, vig = vigente_ajustado(estado, v)
+    print(f"Veredicto c{a.n} válido: ganador {v.get('ganador') or 'ninguno'} · vigente {vig}")
+
+
 def cmd_integrar(a) -> None:
     root, d, estado, guardia = cargar()
     exigir_fase(estado, "ciclos")
@@ -650,18 +725,19 @@ def cmd_integrar(a) -> None:
         raise Parado(f"la rama {estado['rama']} se movió desde que nació la copia")
     hs = hallazgos_de(veredicto, a.id)
     nuevo = puntaje(marcador["pasa"], cuenta(hs, "bloqueante"), cuenta(hs, "mayor"))
-    if cuenta(hs, "bloqueante") and marcador["pasa"] <= (estado["puntaje_vigente"] or [0])[0]:
-        raise Parado(f"{a.id} trae bloqueantes y no pasa más criterios que lo vigente")
-    if nuevo <= estado["puntaje_vigente"]:
-        raise Parado(f"{a.id} no mejora lo vigente: {nuevo} frente a {estado['puntaje_vigente']} "
-                     "(criterios que pasan, −bloqueantes, −mayores)")
+    _, vig = vigente_ajustado(estado, veredicto)
+    porque = mejora(marcador["pasa"], hs, vig)
+    if porque:
+        raise Parado(f"{a.id} {porque}")
+    errs = errores_ganador(d, n, veredicto, estado)
+    if errs:
+        raise Parado("el veredicto no sigue la regla: " + "; ".join(errs) + " (vuelve a lanzar al juez con esto)")
     titulo = a.titulo.strip().replace("\n", " ")[:72]
     sha = commit_de(root, arbol, padre, f"Ciclo {n} · {a.id}: {titulo}")
     git(root, "merge", "--ff-only", "-q", sha)
     estado.update({"marcador_vigente": {k: c["pasa"] for k, c in marcador["criterios"].items()},
                    "puntaje_vigente": nuevo, "ultimo_integrado": n,
-                   "hallazgos_vigentes": [{k: h[k] for k in ("firma", "gravedad", "resumen")} for h in hs
-                                          if h["gravedad"] != "menor"]})
+                   "hallazgos_vigentes": graves(hs)})
     guardar(d, estado)
     borrar_copia(root, copia)
     print(f"Integrado: {a.id} como {sha[:9]} · {marcador['pasa']}/{marcador['total']} · puntaje {nuevo}")
@@ -711,6 +787,10 @@ def cmd_registrar(a) -> None:
         raise Parado("el veredicto no es válido: " + "; ".join(errs))
     if any(h["ciclo"] == n for h in estado["historial"]):
         raise Parado(f"el ciclo {n} ya está registrado")
+    if not v.get("ganador") or estado.get("ultimo_integrado") != n:
+        errs = errores_ganador(d, n, v, estado)
+        if errs:
+            raise Parado("el veredicto no sigue la regla: " + "; ".join(errs) + " (vuelve a lanzar al juez con esto)")
     if n != estado["ciclo"] + (0 if n == 0 else 1):
         raise Parado(f"toca registrar el ciclo {estado['ciclo'] + 1}, no el {n}")
     mejoro = False
@@ -724,6 +804,8 @@ def cmd_registrar(a) -> None:
         if estado.get("ultimo_integrado") != n:
             raise Parado(f"el juez eligió {v['ganador']} y no está integrado (ciclo.py integrar)")
         mejoro = True
+    else:  # sin ganador, lo vigente sigue, con lo que este ciclo halló también en él
+        estado["hallazgos_vigentes"], estado["puntaje_vigente"] = vigente_ajustado(estado, v)
     pendientes = []
     for f in (d / "candidatos").glob(f"c{n}-h*/marcador.json") if n else []:
         c = leer_json(f).get("copia") or ""
@@ -953,6 +1035,8 @@ def main(argv=None) -> int:
     s.add_argument("copia")
     s.add_argument("id")
     s = sub.add_parser("ranking")
+    s.add_argument("n", type=int)
+    s = sub.add_parser("revisar")
     s.add_argument("n", type=int)
     s = sub.add_parser("integrar")
     s.add_argument("copia")

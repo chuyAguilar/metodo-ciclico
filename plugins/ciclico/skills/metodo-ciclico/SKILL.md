@@ -75,9 +75,10 @@ Eres el **conductor**. El autor te delegó una meta completa: `$ARGUMENTS`. La l
    Anota la línea `Copia:` de cada uno. Si uno devuelve `Parado`, su candidato no se mide (se descarta en el paso 8).
 4. **Verificadores**, uno por copia, en paralelo: «Candidato: cN-hK · Copia: <ruta> · Comando: `CICLO medir <copia> cN-hK`».
 5. **El embudo:** `CICLO ranking N`. Los finalistas son los primeros **aptos** (según la tabla de intensidad). Si no hay ninguno apto, no lances críticos: pasa al juez con los marcadores.
-6. **Críticos**, todas las lentes por finalista, en paralelo: «Candidato: cN-hK · Copia: <ruta> · Ciclo: `ciclos/<meta>/` · Skill: <carpeta> · Firmas abiertas: <`hallazgos_vigentes` de `CICLO estado`>».
+6. **Críticos**, todas las lentes por finalista, en paralelo: «Candidato: cN-hK · Copia: <ruta> · Ciclo: `ciclos/<meta>/` · Skill: <carpeta> · Firmas abiertas: <`hallazgos_vigentes` de `CICLO estado`> · Vigente: <raíz del repo> (la rama del ciclo, lo integrado hasta ahora)».
 7. **Juez:** «Ciclo: N · Ciclo: `ciclos/<meta>/` · Skill: <carpeta> · Candidatos: <todos los ids> · Finalistas: <ids>».
 8. **La puerta y la limpieza:**
+   - Primero `CICLO revisar N`. Si para con «el veredicto no sigue la regla», relanza al juez con el motivo literal (no discutas la regla: el ganador lo decide `ciclo.mejora`) y vuelve a revisar. Hasta que pase, no integres ni descartes nada.
    - Si hay ganador: `CICLO integrar <copia> <id> "<título de su hipótesis>"`. Si la puerta para, relanza al juez con el motivo literal para que elija otro o ninguno, y vuelve a intentarlo.
    - Cada copia que no ganó: `CICLO descartar <copia> <id>`, también las de los ejecutores que pararon.
    - `CICLO registrar N`. Escribe la bitácora y hace el commit del registro.

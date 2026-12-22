@@ -122,6 +122,9 @@ class Repo(unittest.TestCase):
              "hallazgos": list(hallazgos), "descartes": list(descartes)}
         (self.d / "veredictos").mkdir(exist_ok=True)
         (self.d / "veredictos" / f"c{n}.json").write_text(json.dumps(v))
+        (self.d / "criticas").mkdir(exist_ok=True)
+        for cid in {ganador, *(h["candidato"] for h in hallazgos)} - {None, "vigente", "c0-h0"}:
+            (self.d / "criticas" / f"{cid}-correccion.md").write_text("# Crítica\n")
 
 
 class TestNuevo(Repo):
@@ -339,6 +342,61 @@ class TestCiclo(Repo):
         (self.root / "nota.txt").write_text("x")
         self.assertIn("sin commit", self.parado("fusionar"))
         self.assertEqual(sh(self.root, "rev-parse", "main"), self.main0)
+
+    def h(self, cid, firma, grav="mayor"):
+        return {"candidato": cid, "firma": firma, "gravedad": grav, "lente": "correccion", "resumen": "x"}
+
+    def ciclo1_con_hallazgos(self):
+        buena = self.copia("agent-a", CALC_BUENA)
+        self.ok("medir", str(buena), "c1-h1")
+        hs = [self.h("c1-h1", "fuga-x", "bloqueante")] + [self.h("c1-h1", f"m{i}") for i in range(3)]
+        self.veredicto(1, "c1-h1", hs)
+        self.ok("integrar", str(buena), "c1-h1", "suma")
+        self.ok("registrar", "1")
+
+    def test_juez_que_deja_fuera_una_mejora_no_registra(self):
+        # el caso real de S1 ciclo 2: c2-h3 cierra la fuga y dos mayores pero abre otra fuga
+        self.ciclo1_con_hallazgos()
+        c = self.copia("agent-b", CALC_BUENA + "# variante\n")
+        self.ok("medir", str(c), "c2-h3")
+        hs = [self.h("c2-h3", "fuga-y", "bloqueante"), self.h("c2-h3", "m0")]
+        self.veredicto(2, None, hs)
+        self.assertIn("c2-h3 mejora lo vigente", self.parado("revisar", "2"))  # antes de tocar la copia
+        self.veredicto(2, "c2-h3", hs)
+        self.assertIn("válido", self.ok("revisar", "2"))
+        self.assertIn("Integrado", self.ok("integrar", str(c), "c2-h3", "otra"))
+
+    def test_mejora_con_un_bloqueante_igual_entra(self):
+        self.ciclo1_con_hallazgos()
+        c = self.copia("agent-b", CALC_BUENA + "# variante\n")
+        self.ok("medir", str(c), "c2-h3")
+        self.veredicto(2, "c2-h3", [self.h("c2-h3", "fuga-y", "bloqueante"), self.h("c2-h3", "m0")])
+        self.assertIn("Integrado", self.ok("integrar", str(c), "c2-h3", "otra"))
+        self.assertEqual(json.loads((self.d / "estado.json").read_text())["puntaje_vigente"], [3, -1, -1])
+
+    def test_lo_hallado_tambien_en_lo_vigente_cuenta_contra_lo_vigente(self):
+        self.ciclo1_con_hallazgos()  # vigente: fuga-x + 3 mayores
+        c = self.copia("agent-b", CALC_BUENA + "# variante\n")
+        self.ok("medir", str(c), "c2-h1")
+        # el candidato trae 2 bloqueantes; sin mirar lo vigente pierde; pero fuga-y y fuga-z también están ahí
+        hs = [self.h("c2-h1", "fuga-y", "bloqueante"), self.h("c2-h1", "fuga-z", "bloqueante"),
+              self.h("vigente", "fuga-y", "bloqueante"), self.h("vigente", "fuga-z", "bloqueante")]
+        self.veredicto(2, None, hs)
+        self.ok("descartar", str(c), "c2-h1")
+        self.assertIn("c2-h1 mejora lo vigente", self.parado("registrar", "2"))  # [3,-2,0] > [3,-3,-3]
+        self.veredicto(2, None, hs[:2])  # sin mirar lo vigente, [3,-2,0] < [3,-1,-3]: no hay mejora
+        self.ok("registrar", "2")
+
+    def test_sin_ganador_lo_vigente_suma_lo_hallado_en_el(self):
+        self.ciclo1_con_hallazgos()
+        c = self.copia("agent-b", "raise SystemExit(1)\n")  # regresión: no apta, no puede ganar
+        self.ok("medir", str(c), "c2-h1")
+        self.veredicto(2, None, [self.h("c2-h1", "rompe", "bloqueante"), self.h("vigente", "fuga-y", "bloqueante")])
+        self.ok("descartar", str(c), "c2-h1")
+        self.ok("registrar", "2")
+        e = json.loads((self.d / "estado.json").read_text())
+        self.assertEqual(sorted(h["firma"] for h in e["hallazgos_vigentes"]), ["fuga-x", "fuga-y", "m0", "m1", "m2"])
+        self.assertEqual(e["puntaje_vigente"], [3, -2, -3])
 
     def test_bloqueo_sin_confirmar_no_cierra(self):
         self.assertIn("investigador", self.parado("cerrar", "bloqueado"))

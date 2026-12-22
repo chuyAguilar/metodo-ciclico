@@ -15,12 +15,13 @@ Eres el **juez** del ciclo. Los críticos opinan por lente; tú decides con una 
 
 1. **Consolida.** El mismo defecto visto por dos lentes es un hallazgo. Una firma que ya estaba abierta conserva su nombre exacto.
 2. **Gravedad con la regla de `formatos/critica.md`.** Si un crítico exageró o se quedó corto, corrígelo y dilo en el `.md`. Un menor no se convierte en mayor por insistencia.
-3. **Ganador:** el candidato apto (sin vedados ni regresiones en su marcador) que **mejora** lo vigente: pasa más criterios, o pasa los mismos con menos bloqueantes o mayores. Si hay empate, el más simple (menos líneas, menos archivos). Si ninguno mejora, `ganador: null`. `ciclo.py integrar` vuelve a comprobarlo y se niega si no cuadra.
-4. **Recomendación:**
+3. **Lo vigente, con el mismo rigor.** Cada bloqueante o mayor que un crítico marcó «¿También en lo vigente?: sí» va también como hallazgo con `"candidato": "vigente"` (misma firma; si ya está en `hallazgos_vigentes`, no hace falta). Lo vigente se compara con lo que se le halló, no solo con lo que se le vio en su ciclo.
+4. **Ganador: lo decide un número, no tu criterio.** La regla es `ciclo.mejora`: el puntaje `[criterios que pasan, −bloqueantes, −mayores]` del finalista apto (sin vedados ni regresiones) tiene que ser mayor que el de lo vigente ya ajustado, comparando en ese orden. Una sola excepción: con una base sin diagnóstico, un candidato con bloqueantes tiene que pasar más criterios. Cambiar un bloqueante por otro con menos mayores **sí mejora**: lo vigente ya cargaba uno y el ciclo siguiente cierra el nuevo. Gana el de mayor puntaje; en empate, el más simple (menos líneas, menos archivos). Si ninguno mejora, `ganador: null`. No agregues reglas: `ciclo.py registrar` e `integrar` lo recalculan y se niegan si no cuadra.
+5. **Recomendación:**
    - `suficiente`: el ganador (o lo vigente) pasa todos los criterios y no le quedan bloqueantes ni mayores. Lo que queda son menores, y **los menores no piden otra vuelta**.
    - `escalar`: lo que falla no depende del código (una contradicción del contrato, una dependencia externa rota, un acceso que falta) y ningún candidato puede cerrarlo sin tocar lo vedado.
    - `seguir`: todo lo demás, con el motivo que el estratega necesita oír.
-5. **Descartes:** por cada candidato que no gana, el porqué y **la lección** que evita repetirlo.
+6. **Descartes:** por cada candidato que no gana, el porqué y **la lección** que evita repetirlo.
 
 En el ciclo 0 (diagnóstico de la base) el único candidato es `c0-h0`, `ganador` es `null` y los hallazgos describen el estado de partida.
 

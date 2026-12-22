@@ -9,6 +9,7 @@ Registro de decisiones (ADR). **Aditivo:** un ADR nunca se reescribe; si se reem
 - ADR-003 · Lo que se puede comprobar no se deja al criterio de un agente · 2026-12-21 · aceptado
 - ADR-004 · Un guardián propio por papel, no los hooks del método estricto · 2026-12-21 · aceptado
 - ADR-005 · Nada se copia al proyecto, así que no hay actualización por huellas · 2026-12-21 · aceptado
+- ADR-006 · El ganador lo da `ciclo.mejora` y lo vigente se mide con el mismo rigor · 2026-12-22 · aceptado
 
 ---
 
@@ -51,3 +52,12 @@ Registro de decisiones (ADR). **Aditivo:** un ADR nunca se reescribe; si se reem
 **Decisión.** Aquí todo vive en el plugin (skill, agentes, guardián, formatos) y se actualiza con él. En el proyecto solo se escribe `ciclos/NNN-nombre/` en su rama y, al cerrar, las entradas de `docs/BACKLOG.md`. `estado.json` guarda la versión del plugin con la que corrió el ciclo.
 
 **Consecuencias.** No hay nada que actualizar por huellas. Un proyecto no puede ajustar los papeles a su medida; si llega a hacer falta, es una decisión nueva.
+
+## ADR-006 · El ganador lo da `ciclo.mejora` y lo vigente se mide con el mismo rigor · 2026-12-22 · aceptado
+
+**Contexto.** En la primera prueba real (S1 del asistente, ciclo 2), el candidato c2-h3 pasaba los 15 criterios con 1 bloqueante y 2 mayores frente a lo vigente con 1 y 3, y no entró. La regla de quién gana estaba en dos sitios que no decían lo mismo: `juez.md` («pasa los mismos con menos bloqueantes o mayores») y `ciclo.py integrar`, que además negaba todo candidato con bloqueantes que no pasara más criterios. El juez siguió la segunda sin que nadie se la diera escrita. Y había un sesgo: lo vigente se comparaba con lo que se le vio en su ciclo, mientras los candidatos nuevos se revisaban sabiendo más; un defecto hallado en el candidato podía estar también en lo vigente sin contar contra él. Con la regla de dos ciclos sin mejora, eso lleva a «estancado» con avances reales en la mesa.
+
+**Decisión.** La regla vive solo en `ciclo.mejora`: puntaje `[pasan, −bloqueantes, −mayores]` estrictamente mayor que el de lo vigente, con una sola excepción (una base sin diagnóstico exige pasar más criterios a quien trae bloqueantes). `ciclo.errores_ganador` la recalcula sobre los finalistas (los que tienen críticas) y `revisar`, `integrar` y `registrar` se niegan a un veredicto que no cuadre. Los críticos dicen, por cada bloqueante o mayor, si también está en lo vigente; el juez lo anota con `"candidato": "vigente"`, cuenta contra lo vigente y, si nadie gana, queda abierto en `estado.json`.
+
+**Consecuencias.** El juez solo desempata por simplicidad y escribe lecciones; no decide quién mejora. Cambiar un bloqueante por otro con menos mayores sí entra: nunca se integra algo con más bloqueantes que lo vigente. Las metas abiertas con 0.3.0 siguen con la regla nueva al actualizar el plugin (es menor: sus archivos no cambian de forma).
+
