@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import pwd
 import re
 import sys
 import tempfile
@@ -66,8 +67,27 @@ def papel_de(payload: dict) -> str:
     return "ajeno"
 
 
+def casa() -> Path | None:
+    """La carpeta personal: $HOME, si no la cuenta del sistema; None si no hay forma de saberla (B20: un gancho sin
+    $HOME no debe tumbar la decisión, que el guardián convierte en negar todo)."""
+    if os.environ.get("HOME"):
+        return Path(os.environ["HOME"])
+    try:
+        return Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except (KeyError, OSError):
+        return None
+
+
+def expandir(p: str) -> Path:
+    """`~` y `~/x` con casa(); sin casa conocida se dejan tal cual (y no existen como ruta)."""
+    c = casa()
+    if c is not None and (p == "~" or p.startswith("~/")):
+        return c / p[2:]
+    return Path(p)
+
+
 def ruta_absoluta(p: str, cwd: Path) -> Path:
-    q = Path(p.replace("\\", "/")).expanduser()
+    q = expandir(p.replace("\\", "/"))
     return (q if q.is_absolute() else cwd / q).resolve()
 
 
@@ -89,12 +109,14 @@ def copia_de(cwd: Path, root: Path):
 
 PLUGIN = Path(__file__).resolve().parents[1]
 # Dentro de la carpeta personal solo se leen las de herramientas instaladas (intérpretes, cachés de paquetes).
+SISTEMA = ("/usr", "/etc", "/opt", "/tmp", "/var", "/bin", "/sbin", "/lib", "/lib64", "/proc", "/sys", "/dev", "/run",
+           "/nix", "/snap")
 HERRAMIENTAS = (".local", ".cache", ".cargo", ".rustup", ".npm", ".nvm", ".pyenv", ".bun", ".deno", ".volta",
                 ".sdkman", ".gradle", ".m2", "go", ".conda", "miniconda3", "anaconda3", ".gitconfig", ".config/git")
 
 
 def dentro(a: Path, base) -> bool:
-    b = str(Path(base).expanduser().resolve()) if base else ""
+    b = str(expandir(str(base)).resolve()) if base else ""
     return bool(b) and (str(a) == b or str(a).startswith(b.rstrip("/") + "/"))
 
 
@@ -103,10 +125,13 @@ def ajena(a: Path, root: Path, guardia: dict) -> bool:
     carpeta personal, solo las herramientas y lo que el contrato declare en «leer_fuera»."""
     if dentro(a, root) or dentro(a, PLUGIN) or dentro(a, os.environ.get("CLAUDE_PLUGIN_ROOT")):
         return False
-    casa = Path.home().resolve()
-    if not dentro(a, casa):
+    c = casa()
+    if c is None:  # sin carpeta personal conocida: solo el sistema y lo temporal quedan fuera de la regla
+        return not any(dentro(a, s) for s in SISTEMA + (tempfile.gettempdir(),))
+    c = c.resolve()
+    if not dentro(a, c):
         return False  # /usr, /etc, /opt, /tmp…: el sistema y lo temporal
-    if any(dentro(a, casa / h) for h in HERRAMIENTAS):
+    if any(dentro(a, c / h) for h in HERRAMIENTAS):
         return False
     return not any(dentro(a, x) for x in guardia.get("leer_fuera") or [])
 
@@ -204,8 +229,8 @@ def trozos(comando: str) -> list[str]:
 def decidir_comando(papel, comando: str, cwd, root, meta, fase, guardia) -> str | None:
     r = reglas(guardia, meta)
     bajo = comando.replace("\\", "/")
-    casa = str(Path.home())
-    expandido = re.sub(r"\$\{?HOME\}?", casa, bajo)
+    c = casa()
+    expandido = re.sub(r"\$\{?HOME\}?", str(c), bajo) if c is not None else bajo
     for token in re.split(r"[\s'\"=<>|;&()`:,]+", expandido):
         if token.startswith(("/", "~")) or token == ".." or token.startswith("../") or "/../" in token:
             fijo = re.split(r"[*?\[{$]", token, maxsplit=1)[0]
@@ -256,7 +281,8 @@ def decidir_comando(papel, comando: str, cwd, root, meta, fase, guardia) -> str 
                 if p.rstrip("/") in t:
                     return f"el comando escribiría sobre {p}, congelado"
         if "ciclos/" in t or en_ciclos:
-            return "en ciclos/ se escribe con la herramienta de cada papel o con ciclo.py, no desde la shell"
+            return ("en ciclos/ se escribe con la herramienta de cada papel o con ciclo.py, no desde la shell: un informe, "
+                    "una crítica o la entrega van con Write, y para leer un JSON usa Read")
         if papel in ("analista", "verificador", "investigador", "ajeno") and not usa_temporal:
             return f"{papel} no escribe archivos desde la shell (salvo en una carpeta temporal: mktemp)"
     if papel == "ejecutor":

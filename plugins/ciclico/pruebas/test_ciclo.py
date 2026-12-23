@@ -74,6 +74,9 @@ class Repo(unittest.TestCase):
         self.assertEqual(rc, 3, out)
         return out
 
+    def integrar(self) -> str:
+        return "\n```\n" + ciclo.comando_fusion(json.loads((self.d / "estado.json").read_text())) + "\n```\n"
+
     @property
     def d(self) -> Path:
         return next((self.root / "ciclos").glob("001-*"))
@@ -217,6 +220,9 @@ class TestCiclo(Repo):
         mala = self.copia("agent-b", "def total(xs):\n    return 6\n")  # se aprende la respuesta
         self.assertIn("3/3", self.ok("medir", str(buena), "c1-h1"))
         self.assertIn("2/3", self.ok("medir", str(mala), "c1-h2"))
+        self.assertIn("falta informe.md de c1-h1, c1-h2", self.parado("ranking", "1"))  # B18
+        for cid in ("c1-h1", "c1-h2"):
+            (self.d / "candidatos" / cid / "informe.md").write_text("# Informe\n")
         rk = self.ok("ranking", "1")
         self.assertTrue(rk.startswith("1. c1-h1"), rk)
         self.veredicto(1, "c1-h1", descartes=[{"candidato": "c1-h2", "por_que": "constante",
@@ -230,7 +236,10 @@ class TestCiclo(Repo):
         self.assertEqual(json.loads(self.ok("siguiente"))["decision"], "suficiente")
         self.ok("cerrar", "suficiente")
         self.assertTrue((self.d / "ocultas" / "test_o.py").exists())
-        (self.d / "entrega.md").write_text("\n".join(ciclo.SECCIONES_ENTREGA) + "\n")
+        (self.d / "entrega.md").write_text("\n".join(ciclo.SECCIONES_ENTREGA) + "\n" + self.integrar())
+        (self.d / "entrega.md").write_text("\n".join(ciclo.SECCIONES_ENTREGA) + "\npython3 ciclo.py fusionar x\n")
+        self.assertIn("tal cual", self.parado("terminar"))  # B21: una ruta armada a mano no cuela
+        (self.d / "entrega.md").write_text("\n".join(ciclo.SECCIONES_ENTREGA) + "\n" + self.integrar())
         out = self.ok("terminar")
         self.assertIn("fusionar 001-sumar", out)
         self.assertEqual(sh(self.root, "status", "--porcelain"), "")
@@ -286,6 +295,21 @@ class TestCiclo(Repo):
         self.veredicto(1, None)
         self.assertIn("sin descartar", self.parado("registrar", "1"))
 
+    def test_copia_con_candado_se_quita(self):
+        """B19: un subagente que ya entregó deja su copia con candado; descartar e integrar la quitan igual."""
+        mala = self.copia("agent-b", "def total(xs):\n    return 6\n")
+        buena = self.copia("agent-a", CALC_BUENA)
+        for c in (mala, buena):
+            sh(self.root, "worktree", "lock", "--reason", "claude agent agent-x (pid 1)", str(c))
+        self.ok("medir", str(mala), "c1-h2")
+        self.ok("medir", str(buena), "c1-h1")
+        self.veredicto(1, "c1-h1")
+        self.assertIn("tenía candado (claude agent agent-x (pid 1))", self.ok("integrar", str(buena), "c1-h1", "x"))
+        self.assertIn("tenía candado", self.ok("descartar", str(mala), "c1-h2"))
+        self.assertFalse(mala.exists() or buena.exists())
+        self.assertTrue((self.d / "intentos" / "c1-h2.patch").exists())
+        self.ok("registrar", "1")
+
     def test_descartar_copia_que_ya_no_existe(self):
         c = self.root / ".claude" / "worktrees" / "agent-borrada"
         self.assertIn("sin cambios", self.ok("descartar", str(c), "c1-h1"))
@@ -293,7 +317,7 @@ class TestCiclo(Repo):
 
     def test_tras_un_ciclo_cerrado_el_origen_sigue_siendo_main(self):
         self.ok("cerrar", "agotado")
-        (self.d / "entrega.md").write_text("\n".join(ciclo.SECCIONES_ENTREGA) + "\n")
+        (self.d / "entrega.md").write_text("\n".join(ciclo.SECCIONES_ENTREGA) + "\n" + self.integrar())
         self.ok("terminar")
         out = json.loads(self.ok("nuevo", "segunda", "--titulo", "El promedio de una lista de números", "meta"))
         self.assertEqual(out["rama_origen"], "main")
@@ -308,7 +332,7 @@ class TestCiclo(Repo):
         self.ok("cerrar", resultado, *(["el motivo"] if resultado != "suficiente" else []))
         (self.d / "entrega.md").write_text("# Entrega\n\n" + "\n\n".join(ciclo.SECCIONES_ENTREGA) +
                                            "\n\n| Id | Criterio |\n| --- | --- |\n| A1 | <b>suma</b> |\n\n"
-                                           f"- Evidencia: `ciclos/{self.d.name}/bitacora.md` [medido]\n")
+                                           f"- Evidencia: `ciclos/{self.d.name}/bitacora.md` [medido]\n" + self.integrar())
         self.ok("terminar")
 
     def test_ver_hace_una_pagina_local_con_el_marcador(self):
@@ -335,7 +359,7 @@ class TestCiclo(Repo):
         self.assertEqual(sh(self.root, "branch", "--show-current"), "main")
         self.assertEqual((self.root / "calc.py").read_text(), CALC_BUENA)
         self.assertIn("ya está integrada", self.parado("fusionar"))
-        self.assertNotIn("fusionar 001-sumar", Path(self.ok("ver", "--no-abrir").split("Página: ")[1].strip()).read_text())
+        self.assertNotIn('class="accion"', Path(self.ok("ver", "--no-abrir").split("Página: ")[1].strip()).read_text())
 
     def opciones(self):
         return json.loads(self.ok("opciones"))

@@ -36,7 +36,7 @@ import tempfile
 import time
 from pathlib import Path
 
-VERSION = "0.6.0"  # la misma que plugins/ciclico/.claude-plugin/plugin.json (scripts/validar.py lo comprueba)
+VERSION = "0.7.0"  # la misma que plugins/ciclico/.claude-plugin/plugin.json (scripts/validar.py lo comprueba)
 AQUI = Path(__file__).resolve().parent
 FORMATOS = AQUI.parent / "formatos"
 FASES = ("contrato", "ciclos", "entrega", "cerrado")
@@ -228,12 +228,37 @@ def commit_de(root: Path, arbol: str, padre: str, mensaje: str) -> str:
     return git(root, "commit-tree", arbol, "-p", padre, "-m", mensaje)
 
 
-def borrar_copia(root: Path, copia: Path) -> None:
+def candado(root: Path, copia: Path) -> str | None:
+    """El motivo del candado de la copia («claude agent …» cuando Claude Code cree vivo a su subagente), o None."""
+    bloque = None
+    for linea in git(root, "worktree", "list", "--porcelain", check=False).splitlines() + [""]:
+        if linea.startswith("worktree "):
+            bloque = Path(linea[9:]).resolve() == copia.resolve()
+        elif bloque and (linea == "locked" or linea.startswith("locked ")):
+            return linea[7:].strip() or "sin motivo"
+    return None
+
+
+def borrar_copia(root: Path, copia: Path) -> str | None:
+    """Quita una copia de candidato aunque tenga candado: ciclo.py solo la borra cuando su diff ya quedó guardado
+    (integrado o en intentos/), y un candado de un subagente que ya entregó dejaba el ciclo parado (B19).
+    Devuelve el motivo del candado que quitó, o None."""
     rama = git(copia, "branch", "--show-current", check=False) if copia.exists() else ""
-    git(root, "worktree", "remove", "--force", str(copia), check=False)
+    motivo = candado(root, copia) if copia.exists() else None
+    git(root, "worktree", "remove", "--force", "--force", str(copia), check=False)
+    if copia.exists():  # algo dentro no se dejó quitar por git: la carpeta es nuestra, se borra igual
+        shutil.rmtree(copia, ignore_errors=True)
     git(root, "worktree", "prune", check=False)
+    if copia.exists():
+        raise Parado(f"no se pudo quitar la copia {copia}: algo la sigue usando; para el proceso que corre ahí y "
+                     "vuelve a correr el mismo comando")
     if rama and rama.startswith("worktree-"):
         git(root, "branch", "-D", rama, check=False)
+    return motivo
+
+
+def aviso_candado(motivo: str | None) -> str:
+    return f" · tenía candado ({motivo}) y se quitó" if motivo else ""
 
 
 def fallas_de(salida: str) -> list[str]:
@@ -681,6 +706,10 @@ def cmd_ranking(a) -> None:
         filas.append(((not m["vedados"], not m["regresiones"], m["pasa"], -lineas), m, lineas))
     if not filas:
         raise Parado(f"no hay candidatos medidos del ciclo {a.n}")
+    sin_informe = [m["id"] for _, m, _ in filas if not (d / "candidatos" / m["id"] / "informe.md").exists()]
+    if sin_informe:  # B18: sin informe, el juez no ve lo que el marcador no puede medir
+        raise Parado("falta informe.md de " + ", ".join(sin_informe) + ": vuelve a lanzar a su verificador (lo "
+                     "escribe con Write, no desde la shell) antes de las críticas")
     filas.sort(key=lambda x: x[0], reverse=True)
     for i, (_, m, lineas) in enumerate(filas, 1):
         apto = "apto" if not m["vedados"] and not m["regresiones"] else "NO APTO"
@@ -747,8 +776,9 @@ def cmd_integrar(a) -> None:
                    "puntaje_vigente": nuevo, "ultimo_integrado": n,
                    "hallazgos_vigentes": graves(hs)})
     guardar(d, estado)
-    borrar_copia(root, copia)
-    print(f"Integrado: {a.id} como {sha[:9]} · {marcador['pasa']}/{marcador['total']} · puntaje {nuevo}")
+    motivo = borrar_copia(root, copia)
+    print(f"Integrado: {a.id} como {sha[:9]} · {marcador['pasa']}/{marcador['total']} · puntaje {nuevo}"
+          f"{aviso_candado(motivo)}")
 
 
 def cmd_descartar(a) -> None:
@@ -777,9 +807,8 @@ def cmd_descartar(a) -> None:
         h.write(f"- **{a.id} · {titulo}** · {hoy()} · por qué: {nota.get('por_que', 'sin motivo registrado')} · "
                 f"lección: {nota.get('leccion', 'sin lección registrada')}"
                 f"{f' · intento: intentos/{a.id}.patch' if diff else ''}\n")
-    if copia.exists():
-        borrar_copia(root, copia)
-    print(f"Descartado: {a.id} · {'patch guardado' if diff else 'sin cambios'}")
+    motivo = borrar_copia(root, copia) if copia.exists() else None
+    print(f"Descartado: {a.id} · {'patch guardado' if diff else 'sin cambios'}{aviso_candado(motivo)}")
 
 
 def cmd_registrar(a) -> None:
@@ -914,7 +943,8 @@ def cmd_cerrar(a) -> None:
             borrar_copia(root, Path(c))
     estado.update({"fase": "entrega", "resultado": a.resultado, "cerrado_con": a.motivo or ""})
     guardar(d, estado)
-    print(f"En entrega: {d.name} · {a.resultado}. Falta entrega.md (agente relator) y ciclo.py terminar.")
+    print(f"En entrega: {d.name} · {a.resultado}. Falta entrega.md (agente relator) y ciclo.py terminar.\n"
+          f"Integrar: {comando_fusion(estado)}")
 
 
 def cmd_terminar(a) -> None:
@@ -927,6 +957,9 @@ def cmd_terminar(a) -> None:
     faltan = [s for s in SECCIONES_ENTREGA if s not in texto]
     if faltan or "PENDIENTE" in texto:
         raise Parado("entrega.md incompleta: " + ", ".join(faltan or ["quedan marcas PENDIENTE"]))
+    if comando_fusion(estado) not in texto:  # B21: una ruta armada a mano puede no existir
+        raise Parado(f"entrega.md no trae el comando de integración tal cual; en «Cómo integrarlo» va: "
+                     f"{comando_fusion(estado)} (vuelve a lanzar al relator con esa línea)")
     estado["fase"] = "cerrado"
     estado["cerrado"] = hoy()
     guardar(d, estado)
@@ -1355,6 +1388,7 @@ def cmd_estado(a) -> None:
              "invariantes": config_proyecto(root).get("invariantes")}
     corto.update({k: estado.get(k) for k in ("meta", "fase", "resultado", "rama", "rama_origen", "ciclo",
                                         "puntaje_vigente", "hallazgos_vigentes", "ultimo_integrado")})
+    corto["integrar"] = comando_fusion(estado)
     g = d / "guardia.json"
     if g.exists():
         gd = leer_json(g)

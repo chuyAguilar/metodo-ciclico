@@ -2,6 +2,13 @@
 
 Una entrada por versión, la más nueva arriba, en lenguaje llano. La lee `/ciclico:actualizar-metodo` para decirle al autor qué trae la versión nueva; `/ciclico:actualizar-proyecto` lee las líneas «Plantillas:», que dicen qué cambió en lo que monta `/ciclico:iniciar-proyecto` y su huella. Semver: parche = redacción; menor = una regla, un papel o un comando nuevo; mayor = un ciclo abierto con la versión anterior no puede seguir con la nueva.
 
+## 0.7.0 · 2026-12-23
+
+- Un ciclo ya no se queda parado cuando Claude Code deja con candado la copia de un subagente que ya entregó: `descartar` e `integrar` la quitan y lo dicen.
+- Los verificadores escriben su informe con Write, y `ciclo.py ranking` no deja seguir si a un candidato le falta el suyo.
+- El guardián ya no se cae, ni niega trabajo legítimo, cuando no encuentra la carpeta personal.
+- La entrega trae el comando de integración copiado tal cual de `ciclo.py`, y `terminar` lo comprueba.
+
 ## 0.6.0 · 2026-12-22
 
 - Comandos nuevos: `/ciclico:retomar` (dónde va el proyecto, respecto a su hoja de ruta, y qué sigue), `/ciclico:actualizar-metodo` (si hay versión nueva, qué trae y cuándo pasar a ella), `/ciclico:iniciar-proyecto` (deja el repo listo para correr metas) y `/ciclico:actualizar-proyecto` (le lleva los cambios de esas plantillas).

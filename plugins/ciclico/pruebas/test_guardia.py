@@ -142,6 +142,23 @@ class TestCiclos(Base):
         finally:
             os.environ["HOME"] = viejo
 
+    def test_sin_carpeta_personal_no_se_cae(self):
+        """B20: un gancho sin $HOME ni cuenta en el sistema decide igual: deja el trabajo y niega lo ajeno."""
+        viejo, pw = os.environ.pop("HOME", None), guardia.pwd.getpwuid
+        guardia.pwd.getpwuid = lambda uid: (_ for _ in ()).throw(KeyError(uid))
+        try:
+            self.assertIsNone(guardia.casa())
+            c = self.copia("agent-h")
+            self.deja("Bash", {"command": "python3 - src/a.py <<'E'\nprint(1)\nE"}, "ejecutor", cwd=c)
+            self.deja("Bash", {"command": "cat >> DECISIONS.md <<'E'\nx\nE"}, "ejecutor", cwd=c)
+            self.deja("Write", self.w(c / "calc.py"), "ejecutor", cwd=c)
+            self.deja("Bash", {"command": "ls ~ /usr/lib /tmp"}, "ejecutor", cwd=c)
+            self.assertIn("fuera del proyecto", self.niega("Read", {"file_path": "/home/alguien/notas.md"}, "juez"))
+        finally:
+            guardia.pwd.getpwuid = pw
+            if viejo is not None:
+                os.environ["HOME"] = viejo
+
     def test_git_de_solo_lectura(self):
         self.deja("Bash", {"command": "git --no-optional-locks status --short"})
         self.deja("Bash", {"command": "git log --oneline -3 && git diff --stat"})
@@ -199,7 +216,7 @@ class TestCiclos(Base):
 
     def test_sin_ciclo_abierto_no_dice_nada(self):
         self.ok("cerrar", "agotado")
-        (self.d / "entrega.md").write_text("\n".join(__import__("ciclo").SECCIONES_ENTREGA) + "\n")
+        (self.d / "entrega.md").write_text("\n".join(__import__("ciclo").SECCIONES_ENTREGA) + "\n" + self.integrar())
         self.ok("terminar")
         self.deja("Write", self.w(self.root / "calc.py"))
         self.deja("Bash", {"command": "git commit -m x"})

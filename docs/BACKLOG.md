@@ -4,11 +4,11 @@
 
 **Prioridades:** alta (puede dar un resultado equivocado o impide usarlo), media (mejora clara sin riesgo), baja (espera datos o solo si estorba). Cada entrada dice qué es, por qué queda, de dónde viene y qué haría falta.
 
-Última actualización: 2026-12-22.
+Última actualización: 2026-12-23.
 
 ## Índice de lo abierto
 
-*Alta: 2 · Media: 15 · Baja: 1.*
+*Alta: 0 · Media: 13 · Baja: 1.*
 
 - B1 · El guardián no ve lo que escribe un programa por dentro · media
 - B2 · Sin probar en Windows · media
@@ -23,10 +23,6 @@
 - B15 · Las ocultas reveladas no corren desde donde quedan · media
 - B16 · Las ocultas salen del mismo contrato y no prueban fuera de su vocabulario · media
 - B17 · Los mayores que deja una meta se vuelven la meta siguiente y la hoja de ruta se frena · media
-- B18 · Un candidato llega al juez sin el informe del verificador y nadie lo frena · alta
-- B19 · Una copia bloqueada deja el ciclo parado hasta que llega el autor · alta
-- B20 · El guardián se cae cuando no encuentra la carpeta personal y niega trabajo legítimo · media
-- B21 · La entrega escribe a mano el comando de integración y puede equivocarse · media
 - B22 · Lo privado que se corrige en el código queda en el historial de la meta · media
 
 ## Abiertos
@@ -125,35 +121,6 @@
 - Por qué queda: hay mayores que rompen el comportamiento (un lote que nunca entra al índice) y otros que son de diseño (una regla escrita en dos sitios); los primeros sí valen una meta, los segundos podrían esperar. Distinguirlos cambia la regla de gravedad de `formatos/critica.md` y la recomendación del cierre, y hace falta ver cómo cierra la 007.
 - De dónde viene: `asistente-personal`, `ciclos/006-memoria-en-capas/estado.json` y `ciclos/007-indice-jetson-lento/estado.json` (2026-12-22).
 - Qué haría falta: que el juez marque cada mayor como «de comportamiento» o «de diseño» (un campo como `sensible`), y que `opciones` recomiende «Integrar y seguir con la siguiente etapa; los de diseño al BACKLOG» cuando solo queden de diseño. Un tope de metas de arreglo seguidas (p. ej. 1) antes de volver a la hoja de ruta.
-
-### B18 · Un candidato llega al juez sin el informe del verificador y nadie lo frena · alta
-
-- Qué es: en el ciclo 3 de la Meta 006, el ganador `c3-h1` no tenía `candidatos/c3-h1/informe.md`; el juez lo anotó como menor (`informe-ausente`) y lo juzgó con el diff y la copia. `ciclo.py` no comprueba que el informe exista antes de las críticas ni del veredicto.
-- Por qué queda: el juicio salió bien, pero el informe es donde el verificador dice lo que el marcador no puede ver; sin él, un defecto de rendimiento o sin prueba pasa sin que nadie lo mire.
-- De dónde viene: `asistente-personal`, `ciclos/006-memoria-en-capas/estado.json`, menor `informe-ausente`; en el proyecto quedó como su B67 (2026-12-22).
-- Causa [verificada en las sesiones de las metas 006 a 008]: el verificador escribe el informe con `cat > informe.md <<…` desde Bash, y el guardián lo niega («en ciclos/ se escribe con la herramienta de cada papel…»): 28 negaciones en una noche, en casi todos los candidatos. Unos se recuperan con Write, otros terminan sin informe, y en la Meta 008 el conductor tuvo que reanudar a tres verificadores.
-- Qué haría falta: que `agents/verificador.md` diga «el informe se escribe con Write, nunca desde la shell»; que el mensaje del guardián para ese caso nombre la herramienta Write; y que `ciclo.py ranking` falle si un candidato medido no tiene `informe.md`, con su prueba en `test_ciclo.py`.
-
-### B19 · Una copia bloqueada deja el ciclo parado hasta que llega el autor · alta
-
-- Qué es: en el ciclo 4 de la Meta 008, `ciclo.py descartar c4-h3` falló porque Claude Code tenía bloqueada la copia de un subagente (`git worktree` con candado «claude agent …», del proceso de la sesión). El guardián negó con razón el `git worktree unlock` del conductor, y el modo automático negó el reintento. El conductor se detuvo a las 05:35 y la meta quedó quieta 4 h 32 min, hasta que el autor corrió el `unlock` a mano.
-- Por qué queda: el candado lo pone Claude Code mientras cree vivo al subagente; los verificadores que dejan algo corriendo (aquí, Gradle) siguen «vivos» aunque ya entregaron.
-- De dónde viene: `asistente-personal`, sesión de la Meta 008, 2026-12-23 05:34–10:07.
-- Qué haría falta: que `ciclo.py descartar` y `registrar`, sobre una copia que ya es un candidato medido de la meta, la quiten aunque tenga candado (`git worktree remove --force --force`) y lo digan en su salida, con su prueba; que el verificador no deje procesos en segundo plano (Gradle con `--no-daemon`); y B10 para que el autor se entere cuando algo sí lo necesita.
-
-### B20 · El guardián se cae cuando no encuentra la carpeta personal y niega trabajo legítimo · media
-
-- Qué es: `guardia.ajena` y `decidir_comando` llaman a `Path.home()`; en 3 llamadas de una noche lanzó `RuntimeError: Could not determine home directory`, y el guardián, que falla cerrado, negó dos ediciones legítimas de un ejecutor en su copia (`telegram.py`, `DECISIONS.md`).
-- Por qué queda: falta ver en qué entorno el gancho corre sin `HOME`.
-- De dónde viene: sesiones de las metas 006 y 008 en `asistente-personal`; código de ADR-007.
-- Qué haría falta: una función que busque la carpeta personal en `HOME` y luego en `pwd`, y que si no la encuentra no tumbe la decisión: sin carpeta conocida se trata como ajena toda ruta fuera del repo, el plugin, el sistema y lo temporal. Con su prueba sin `HOME`.
-
-### B21 · La entrega escribe a mano el comando de integración y puede equivocarse · media
-
-- Qué es: la entrega de la Meta 008 da `…/0.6.0/skills/metodo-ciclico/ciclo.py fusionar 008-puente-android`, sin `scripts/`: esa ruta no existe. El relator rehízo la ruta en vez de copiar la de `ciclo.py`.
-- Por qué queda: se vio en la primera meta con 0.6.0.
-- De dónde viene: `asistente-personal/ciclos/008-puente-android/entrega.md`, «Cómo integrarlo».
-- Qué haría falta: que `ciclo.py terminar` compruebe que `entrega.md` trae `comando_fusion(estado)` literal y, si no, pare con el texto que falta; con su prueba.
 
 ### B22 · Lo privado que se corrige en el código queda en el historial de la meta · media
 
