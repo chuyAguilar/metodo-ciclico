@@ -8,7 +8,7 @@
 
 ## Índice de lo abierto
 
-*Alta: 0 · Media: 11 · Baja: 1.*
+*Alta: 0 · Media: 13 · Baja: 1.*
 
 - B1 · El guardián no ve lo que escribe un programa por dentro · media
 - B2 · Sin probar en Windows · media
@@ -22,6 +22,8 @@
 - B14 · El contrato puede exigir algo que los permisos del proyecto impiden · media
 - B15 · Las ocultas reveladas no corren desde donde quedan · media
 - B16 · Las ocultas salen del mismo contrato y no prueban fuera de su vocabulario · media
+- B17 · Los mayores que deja una meta se vuelven la meta siguiente y la hoja de ruta se frena · media
+- B18 · Un candidato llega al juez sin el informe del verificador y nadie lo frena · media
 
 ## Abiertos
 
@@ -82,7 +84,7 @@
 
 - Qué es: S0 dejó 15 entradas, la meta corta 2 más y el ciclo 2 de S1 ya junta 20 menores. Un BACKLOG que crece así deja de leerse y el autor pierde la confianza en él.
 - Por qué queda: hace falta ver el cierre de S1 para saber cuántas llegan y cómo se agrupan.
-- De dónde viene: `asistente-personal/docs/BACKLOG.md` tras las metas 001 y 002; `ciclos/003-nucleo-ingesta-telegram/bitacora.md`.
+- De dónde viene: `asistente-personal/docs/BACKLOG.md` tras las metas 001 y 002; `ciclos/003-nucleo-ingesta-telegram/bitacora.md`. Tras la Meta 006 · El asistente recuerda hechos, conversaciones y pendientes, y los busca sin perderlos, el BACKLOG del proyecto tiene 67 entradas, 55 de ellas bajas; la 006 sola dejó 28 menores en `estado.json` (2026-12-22).
 - Qué haría falta: que el juez agrupe los menores por tema y marque cuáles valen una entrada; los demás quedan solo en la entrega. Un tope por meta (p. ej. 5) y el resto en una sola entrada «Detalles menores de Meta NNN».
 
 ### B10 · El autor no se entera cuando una meta pregunta, cierra o se atora · media
@@ -113,3 +115,16 @@
 - De dónde viene: `asistente-personal`, `main` en `2997e73`, `src/asistente/gate.py` (2026-12-22).
 - Qué haría falta: en la entrega, una sonda adversarial con entradas que el contrato no nombra (sinónimos, abreviaturas, otro orden), escrita sin ver las pruebas; lo que encuentre va a «Queda abierto» con su gravedad y no cambia el resultado de la meta ya medida.
 
+### B17 · Los mayores que deja una meta se vuelven la meta siguiente y la hoja de ruta se frena · media
+
+- Qué es: cuando una meta mejora pero cierra estancada con mayores, `ciclo.opciones` recomienda «Integrar y seguir» con una meta nueva para esos mayores. En `asistente-personal`, 3 de 7 metas (004, 005 y 007) arreglan lo que dejó la anterior, y la Meta 007 · Todo lo pendiente entra al índice aunque el Jetson sea lento, con una sola regla cerró sus 4 firmas en el ciclo 1 y abrió un mayor nuevo de la misma forma que vino a quitar (`timeout-tratado-en-dos-sitios`, la regla escrita dos veces). La hoja de ruta lleva S0 a S2 de 6.
+- Por qué queda: hay mayores que rompen el comportamiento (un lote que nunca entra al índice) y otros que son de diseño (una regla escrita en dos sitios); los primeros sí valen una meta, los segundos podrían esperar. Distinguirlos cambia la regla de gravedad de `formatos/critica.md` y la recomendación del cierre, y hace falta ver cómo cierra la 007.
+- De dónde viene: `asistente-personal`, `ciclos/006-memoria-en-capas/estado.json` y `ciclos/007-indice-jetson-lento/estado.json` (2026-12-22).
+- Qué haría falta: que el juez marque cada mayor como «de comportamiento» o «de diseño» (un campo como `sensible`), y que `opciones` recomiende «Integrar y seguir con la siguiente etapa; los de diseño al BACKLOG» cuando solo queden de diseño. Un tope de metas de arreglo seguidas (p. ej. 1) antes de volver a la hoja de ruta.
+
+### B18 · Un candidato llega al juez sin el informe del verificador y nadie lo frena · media
+
+- Qué es: en el ciclo 3 de la Meta 006, el ganador `c3-h1` no tenía `candidatos/c3-h1/informe.md`; el juez lo anotó como menor (`informe-ausente`) y lo juzgó con el diff y la copia. `ciclo.py` no comprueba que el informe exista antes de las críticas ni del veredicto.
+- Por qué queda: el juicio salió bien, pero el informe es donde el verificador dice lo que el marcador no puede ver; sin él, un defecto de rendimiento o sin prueba pasa sin que nadie lo mire.
+- De dónde viene: `asistente-personal`, `ciclos/006-memoria-en-capas/estado.json`, menor `informe-ausente`; en el proyecto quedó como su B67 (2026-12-22).
+- Qué haría falta: que `ciclo.py ranking` (o el paso que abre las críticas) falle si un candidato medido no tiene `informe.md`, con su prueba en `test_ciclo.py`, y que el conductor vuelva a lanzar al verificador.
